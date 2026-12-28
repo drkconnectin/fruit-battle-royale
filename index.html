@@ -1,52 +1,128 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="author" content="Dr. Michael Kanevsky">
-<meta name="description" content="Fruit Royale: a silly island battle royale where the blasters shoot fruits, vegetables, and candies. Two to six players on one split screen.">
-<title>Fruit Royale</title>
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="author" content="Dr. Michael Kanevsky" />
+  <title>Fruit Royale — First-Person Split-Screen Battle Royale</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<canvas id="game" aria-label="Fruit Royale game"></canvas>
-<div id="lobby" class="lobby">
-  <div class="lobby-card">
-    <header class="title-row">
-      <h1><span class="t1">FRUIT</span> <span class="t2">ROYALE</span></h1>
-      <p class="tag">Drop in. Loot snacks. Dodge the sour cloud. Last snack standing wins!</p>
-    </header>
-    <div class="lobby-grid">
-      <section class="panel setup">
-        <h2>Players on this screen</h2>
-        <div class="count-row" id="count-row" role="group" aria-label="Number of players"></div>
-        <div id="slots" class="slots"></div>
-        <div class="opt-row">
-          <label>Snack fighters on the island
-            <select id="total"><option value="12">12</option><option value="16" selected>16</option><option value="24">24</option></select>
-          </label>
-          <label class="chk"><input type="checkbox" id="touch-opt"> Touch sticks</label>
-          <label class="chk"><input type="checkbox" id="sound-opt" checked> Sound</label>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Split-screen HUD overlays -->
+  <div id="hud-layer"></div>
+  <div id="elim-feed"></div>
+
+  <!-- Lobby Overlay -->
+  <div id="lobby-screen">
+    <div class="lobby-card">
+      <div class="lobby-header">
+        <div>
+          <h1 class="game-title">🍉 FRUIT <span>ROYALE</span></h1>
+          <p class="game-sub">First-Person 3D Split-Screen Snack Battle Royale · Created by Dr. Michael Kanevsky</p>
         </div>
-        <button id="start" class="start-btn" type="button">DROP IN!</button>
-        <p class="hint">Keyboard: P1 WASD + Space · P2 Arrows + Enter · P3 IJKL + U · P4 TFGH + R · P5 Numpad 8456 + 0 · P6 ZXC V + B. Aim follows where you move; P1 can also aim with the mouse and click to shoot.</p>
-        <p class="hint">Bluetooth or USB controller: left stick moves, right stick aims and fires, RT or A shoots, B or X uses your power-up, Start begins the match.</p>
-      </section>
-      <aside class="panel qr-panel">
-        <h2>Scan to join</h2>
-        <div id="qr" class="qr"></div>
-        <div class="room">Room <b id="room-code">····</b></div>
-        <p id="phone-status" class="hint">Opening a phone room…</p>
-        <p id="join-url" class="url"></p>
-        <div id="phones" class="phones"></div>
-      </aside>
+        <div class="header-actions">
+          <button id="btn-mute" class="pill-btn">🔊 Sound On</button>
+          <button id="btn-open-wardrobe" class="pill-btn accent">👑 Wardrobe &amp; Shop</button>
+        </div>
+      </div>
+
+      <!-- Gamification Bar -->
+      <div class="gamif-bar">
+        <div class="lvl-box">
+          <span id="stat-level" class="lvl-badge">LVL 1</span>
+          <div class="xp-track"><div id="stat-xp-fill" class="xp-fill" style="width:0%"></div></div>
+          <span id="stat-xp-text" class="xp-text">0 / 200 XP</span>
+          <span id="stat-stars" class="stars-badge">★ 0</span>
+        </div>
+        <div class="streak-box">
+          <span id="streak-days">Day 1 / 7 Streak</span>
+          <button id="btn-claim-streak" class="mini-btn">🎁 Claim Daily Bonus</button>
+        </div>
+      </div>
+
+      <div class="lobby-grid">
+        <!-- Left: Players & Launch -->
+        <div class="panel">
+          <h2>Split-Screen Players (First Person)</h2>
+          <div class="pcount-row">
+            <button class="p-btn active" data-pcount="2">2P</button>
+            <button class="p-btn" data-pcount="3">3P</button>
+            <button class="p-btn" data-pcount="4">4P</button>
+            <button class="p-btn" data-pcount="5">5P</button>
+            <button class="p-btn" data-pcount="6">6P</button>
+          </div>
+
+          <button id="btn-drop-in" class="drop-btn">🪂 DROP IN — START MATCH</button>
+
+          <div class="daily-card">
+            <div class="daily-head">⭐ DAILY CHALLENGE</div>
+            <div id="daily-title" class="daily-title">Crate Crusher — Open 3 in-match Loot Crates</div>
+            <div class="daily-track"><div id="daily-fill" class="daily-fill" style="width:0%"></div></div>
+            <div id="daily-progress" class="daily-prog">0 / 3</div>
+          </div>
+
+          <div class="bests-bar" id="bests-text">Wins: 0 · Best Elims: 0 · Best Combo: 0x · Crates: 0</div>
+
+          <div class="controls-mini">
+            <b>P1:</b> WASD move · Q/E or Mouse look · Space jump · F/Click fire · R open crate · 1-6/Tab gun<br />
+            <b>P2:</b> Arrows move · N/M look · R-Shift jump · Enter fire · ' open crate · ] gun<br />
+            <b>P3–P6:</b> Bluetooth/USB Gamepads &amp; QR Phone Controllers
+          </div>
+        </div>
+
+        <!-- Right: QR Phone Controller Join -->
+        <div class="panel qr-panel">
+          <h2>📱 Phone Controllers (QR Join)</h2>
+          <div id="qr-code-box" class="qr-box"></div>
+          <div class="room-code">Room: <b id="room-code-text">----</b></div>
+          <div id="join-url-text" class="join-url"></div>
+          <div id="phone-players-list" class="phone-status">Ready — scan QR with any phone</div>
+          <div class="biomes-note">
+            <b>5 Biomes:</b> Citrus Beach · Berry Woods · Broccoli Cliffs · Gummy Plaza · Candy Orchard<br />
+            <b>6 Guns:</b> Grape Popper · Watermelon Bazooka · Chili Burst · Jawbreaker Sniper · Banana Boomerang · Gummy Grenade
+          </div>
+        </div>
+      </div>
     </div>
-    <footer class="credit">Fruit Royale · Dr. Michael Kanevsky</footer>
   </div>
-</div>
-<div id="controller-root" hidden></div>
-<script defer src="vendor/peerjs.min.js"></script>
-<script defer src="phone-bridge.js"></script>
-<script defer src="game.js"></script>
+
+  <!-- Match Summary & Instant Rematch -->
+  <div id="summary-screen" hidden>
+    <div class="summary-card">
+      <h2 id="sum-title">🏆 MATCH COMPLETE!</h2>
+      <div id="sum-stars" class="sum-stars">★★★</div>
+      <div id="sum-stats" class="sum-stats"></div>
+      <div class="sum-actions">
+        <button id="btn-rematch" class="drop-btn">⚡ INSTANT REMATCH</button>
+        <button id="btn-back-lobby" class="pill-btn">🏠 Lobby</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Wardrobe & Sandbox Cosmetics Modal -->
+  <div id="wardrobe-modal" hidden>
+    <div class="wardrobe-card">
+      <div class="wardrobe-head">
+        <h2>👑 Wardrobe &amp; Cosmetics</h2>
+        <button id="btn-close-wardrobe" class="pill-btn">✕ Close</button>
+      </div>
+      <p class="sandbox-note">
+        100% Free to play · Earn costumes &amp; gliders by leveling up! Optional $0.99 cosmetic skins are in <b>Sandbox Test Mode</b> ($0 charged, no paid loot boxes, no pay-to-win, no ads).
+      </p>
+      <h3>Costumes &amp; Skins</h3>
+      <div id="costume-list" class="cos-grid"></div>
+      <h3>Sky-Drop Gliders</h3>
+      <div id="glider-list" class="cos-grid"></div>
+    </div>
+  </div>
+
+  <!-- Phone Controller Mode Root -->
+  <div id="phone-controller-root" hidden></div>
+
+  <script src="vendor/peerjs.min.js"></script>
+  <script src="phone-bridge.js"></script>
+  <script type="module" src="js/game.js"></script>
 </body>
 </html>
