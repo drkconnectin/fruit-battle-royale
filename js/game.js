@@ -2053,6 +2053,7 @@ class FruitRoyaleGame {
       const cam = me ? me.camera : (this.humans[0] ? this.humans[0].camera : this.lobbyCamera);
       cam.aspect = w / Math.max(1, h);
       cam.updateProjectionMatrix();
+      if(this.world) this.world.__cam=cam.position;
       this.renderer.render(this.scene, cam);
       return;
     }
@@ -2082,6 +2083,7 @@ class FruitRoyaleGame {
         if (other.fpGlider) other.fpGlider.visible = other.dropping && other === player && other.alive;
       }
 
+      this.world.__cam=player.camera.position;
       this.renderer.render(this.scene, player.camera);
     }
     this.renderer.setScissorTest(false);
@@ -2104,6 +2106,7 @@ class FruitRoyaleGame {
       this.lobbyCamera.lookAt(0, 5, 0);
       this.renderer.setScissorTest(false);
       this.renderer.setViewport(0, 0, this.canvas.clientWidth || window.innerWidth, this.canvas.clientHeight || window.innerHeight);
+      this.world.__cam=this.lobbyCamera.position;
       this.renderer.render(this.scene, this.lobbyCamera);
       return;
     }

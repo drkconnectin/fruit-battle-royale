@@ -1,6 +1,7 @@
 // 3D Island World, 5 Distinct Biomes, Loot Crates & Zero-Stick Sliding Collision
 import * as THREE from '../vendor/three.module.min.js';
 import { builtGround } from './building.js';
+import { upgradeWorld, updateVisuals } from './visuals.js';
 
 export const ISLAND_RADIUS = 128;
 export const PLAYABLE_RADIUS = 118;
@@ -179,6 +180,7 @@ export class World {
     this.buildBroccoliCliffs();
     this.buildCandyOrchard();
     this.buildLootCrates();
+    try { upgradeWorld(this); } catch (e) { console.warn("visual upgrade skipped", e); }
   }
 
   addCircleCollider(x, z, r, topY = 99, label = 'prop') {
@@ -914,6 +916,7 @@ export class World {
   }
 
   update(dt, time) {
+    updateVisuals(this, time);
     if (this.waterTex) {
       this.waterTex.offset.x = (time * 0.012) % 1;
       this.waterTex.offset.y = (time * 0.008) % 1;
