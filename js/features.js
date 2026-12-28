@@ -3,6 +3,7 @@
 // Credit: docbeatz
 import * as THREE from '../vendor/three.module.min.js';
 import { getTerrainHeight, PLAYABLE_RADIUS } from './world.js';
+import { enterSpecial, exitSpecial, driveSpecial } from './adventure.js';
 
 export const PUBLIC_GAME_URL = 'https://drkconnectin.github.io/fruit-battle-royale/';
 export const BASE_FOV = 74;
@@ -95,10 +96,12 @@ export function clearCars(game) {
 }
 
 export function nearestCar(game, f, maxDist = 5.2) {
-  let best = null, bd = maxDist;
+  let best = null, bd = Infinity;
   for (const c of game.cars || []) {
     const d = Math.hypot(f.x - c.x, f.z - c.z);
-    if (d < bd) { bd = d; best = c; }
+    const range = c.kind === 'sub' ? maxDist + 5 : c.kind === 'fly' ? maxDist + 1 : maxDist;
+    if (c.kind === 'fly' && c.y - f.y > 5) continue;
+    if (d < range && d < bd) { bd = d; best = c; }
   }
   return best;
 }
@@ -111,6 +114,7 @@ export function enterCar(game, f, car) {
   f.yaw = car.yaw;
   f.pitch = 0;
   car.speed = 0;
+  if (car.kind) { enterSpecial(game, f, car); return true; }
   game.showBanner(f, '🚗 DRIVING ' + car.name.toUpperCase() + '! Stick/keys drive · CAR again to hop out', 2.6);
   return true;
 }
@@ -118,6 +122,7 @@ export function enterCar(game, f, car) {
 export function exitCar(game, f) {
   const car = f.car;
   if (!car) return false;
+  if (car.kind) return exitSpecial(game, f);
   car.driver = null;
   car.speed = 0;
   f.car = null;
@@ -155,6 +160,7 @@ function isClear(game, x, z, radius) {
 }
 
 export function toggleCar(game, f) {
+  if (!f || f.duel) return false;
   if (f.car) return exitCar(game, f);
   const car = nearestCar(game, f);
   return car && !car.driver ? enterCar(game, f, car) : false;
@@ -162,6 +168,7 @@ export function toggleCar(game, f) {
 
 export function driveCar(game, f, inp, dt) {
   const car = f.car;
+  if (car.kind) return driveSpecial(game, f, inp, dt);
   const throttle = Math.max(-1, Math.min(1, inp.moveZ));
   const steer = Math.max(-1, Math.min(1, inp.moveX));
   const target = throttle >= 0 ? throttle * CAR_MAX_SPEED : throttle * CAR_MAX_SPEED * 0.45;
@@ -422,7 +429,7 @@ export function updateMonsters(game, dt) {
 
     let target = null, bd = 34;
     for (const f of game.fighters) {
-      if (!f.alive || f.dropping) continue;
+      if (!f.alive || f.dropping || f.duel) continue;
       const d = Math.hypot(f.x - m.x, f.z - m.z);
       if (d < bd) { bd = d; target = f; }
     }
@@ -578,10 +585,17 @@ export class OnlineRoom {
     if (!msg || msg.from === this.id) return;
     if (this.role === 'host' && msg.to !== 'host') return;
     if (this.role === 'guest' && msg.to !== 'all' && msg.to !== this.id) return;
+    if (msg.mid) {
+      if (!this.seenMessages) this.seenMessages = new Set();
+      if (this.seenMessages.has(msg.mid)) return;
+      this.seenMessages.add(msg.mid);
+      if (this.seenMessages.size > 2000) this.seenMessages.delete(this.seenMessages.values().next().value);
+    }
     this.handlers.onMessage?.(msg, via);
   }
   send(msg) {
-    const full = { ...msg, from: this.id };
+    this.messageSeq = (this.messageSeq || 0) + 1;
+    const full = { ...msg, from: this.id, mid: this.id + ':' + this.messageSeq };
     try { this.bc?.postMessage(full); } catch {}
     this.relay?.pub(this.role === 'host' ? this.down : this.up, full);
   }

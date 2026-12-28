@@ -17,3 +17,12 @@ Created by docbeatz.
 - **Online Group Play**: Text Game Link uses the share sheet or an sms: link with the public game URL and room code. Opening the link joins the same room. No paid SMS service.
 - **Trash Talk**: Browser speech recognition and speech synthesis, with typed fallback, family-friendly filter, and an on/off toggle.
 - **Next Level After Splash Blasters**: Opening ?from=splash starts a one-player first-person match and shows that it is the next level.
+
+## Challenges, adventure vehicles and building
+- **Challenges**: Press T (P1), Backslash (P2), or the Challenge button to challenge an opponent to poker, rapid chess, or a falling-block puzzle. Poker uses play chips only. The loser pops into confetti.
+- **Flying cars and submarines**: Use the Vehicles button to call a flying car or travel to a lagoon, then press G (P1) or ; (P2) to enter or exit. Space rises and X descends (P2: Right Shift and O).
+- **Chocolate Bar Missiles**: Press V (P1) or L (P2). Firing from a flying car or submarine also launches chocolate bars.
+- **Candy Build**: Press B (P1), U (P2), or the Build button. Gather wafer materials and place walls, floors, and ramps. P1: 7/8/9 choose a piece, Z rotates, J or Enter places, P gathers.
+- **Sunny Snack Town**: Press Y or the Town button to place roads, homes, shops, parks, and wind power using in-game town coins. The town is saved in this browser.
+- **Touch controls**: Movement stick, run, jump, fire, and switch-gun buttons, alongside zoom and car controls.
+- **Cute animal dinosaurs**: Customize ears, outfits, and an optional photo avatar from the lobby. Uploaded photos stay in the browser.

@@ -1,11 +1,45 @@
 // 3D Island World, 5 Distinct Biomes, Loot Crates & Zero-Stick Sliding Collision
 import * as THREE from '../vendor/three.module.min.js';
+import { builtGround } from './building.js';
 
 export const ISLAND_RADIUS = 128;
 export const PLAYABLE_RADIUS = 118;
 
 // Smooth procedural height map across the 5 biomes
+export const LAGOONS = [
+  { name: 'Lemonade Lagoon', x: 15, z: 41, r: 15, water: 1.35 },
+  { name: 'Berry Blue Lake', x: -90, z: 22, r: 15, water: 0.55 },
+  { name: 'Candy Coral Lake', x: 86, z: -54, r: 17, water: 1.65 }
+];
+
+export function lagoonAt(x, z, margin = 0) {
+  for (const l of LAGOONS) {
+    if (Math.hypot(x - l.x, z - l.z) < l.r + margin) return l;
+  }
+  return null;
+}
+
 export function getTerrainHeight(x, z) {
+  const base = baseTerrainHeight(x, z);
+  for (const l of LAGOONS) {
+    const d = Math.hypot(x - l.x, z - l.z);
+    if (d < l.r + 5) {
+      const rim = l.water + 0.35;
+      if (d >= l.r) {
+        const t = (d - l.r) / 5;
+        const e = t * t * (3 - 2 * t);
+        const blended = rim + (base - rim) * e;
+        return t < 0.6 ? Math.max(blended, l.water + 0.2) : blended;
+      }
+      const t = Math.min(1, (l.r - d) / 6);
+      const e = t * t * (3 - 2 * t);
+      return rim + (l.water - 6.2 - rim) * e;
+    }
+  }
+  return base;
+}
+
+function baseTerrainHeight(x, z) {
   const r = Math.hypot(x, z);
   // Central Gummy Plaza is flat and crisp
   if (r < 28) return 1.2;
@@ -34,6 +68,8 @@ export function getTerrainHeight(x, z) {
 }
 
 export function getBiomeName(x, z) {
+  const lake = lagoonAt(x, z);
+  if (lake) return lake.name;
   const r = Math.hypot(x, z);
   if (r < 34) return 'Gummy Plaza';
   if (z > 32 && Math.abs(x) < 75) return 'Citrus Beach';
@@ -160,16 +196,30 @@ export class World {
     // Sky dome gradient
     const skyGeo = new THREE.SphereGeometry(320, 24, 16);
     const skyCanvas = document.createElement('canvas');
-    skyCanvas.width = 16;
-    skyCanvas.height = 256;
+    skyCanvas.width = 1024;
+    skyCanvas.height = 512;
     const sctx = skyCanvas.getContext('2d');
-    const grad = sctx.createLinearGradient(0, 0, 0, 256);
+    const grad = sctx.createLinearGradient(0, 0, 0, 512);
     grad.addColorStop(0.0, '#0284c7');
     grad.addColorStop(0.45, '#38bdf8');
     grad.addColorStop(0.75, '#bae6fd');
     grad.addColorStop(1.0, '#fef3c7');
     sctx.fillStyle = grad;
-    sctx.fillRect(0, 0, 16, 256);
+    sctx.fillRect(0, 0, 1024, 512);
+    let skySeed = 31;
+    const skyRnd = () => ((skySeed = (skySeed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 30; i++) {
+      const cx = skyRnd() * 1024, cy = 100 + skyRnd() * 125;
+      for (let j = 0; j < 12; j++) {
+        const x = cx + (skyRnd() - 0.5) * 110, y = cy + (skyRnd() - 0.5) * 18;
+        const rad = 15 + skyRnd() * 30;
+        const g = sctx.createRadialGradient(x, y, 0, x, y, rad);
+        g.addColorStop(0, 'rgba(255,255,255,0.32)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        sctx.fillStyle = g;
+        sctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+      }
+    }
     const skyTex = new THREE.CanvasTexture(skyCanvas);
     skyTex.colorSpace = THREE.SRGBColorSpace;
     const sky = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }));
@@ -223,7 +273,23 @@ export class World {
   buildOceanAndTerrain() {
     // Sparkling turquoise ocean
     const oceanGeo = new THREE.CircleGeometry(310, 48);
-    const oceanMat = new THREE.MeshToonMaterial({ color: 0x06b6d4 });
+    const waterTex = makeCanvasTexture(1024, (ctx, s) => {
+      ctx.fillStyle = '#16b8d4';
+      ctx.fillRect(0, 0, s, s);
+      let seed = 7;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      for (let i = 0; i < 1500; i++) {
+        const x = rnd() * s, y = rnd() * s, len = 12 + rnd() * 65;
+        ctx.strokeStyle = rnd() > 0.45 ? 'rgba(220,255,255,0.22)' : 'rgba(0,110,160,0.16)';
+        ctx.lineWidth = 1 + rnd() * 3;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(x + len * 0.5, y - 5 - rnd() * 8, x + len, y);
+        ctx.stroke();
+      }
+    }, 12);
+    const oceanMat = new THREE.MeshStandardMaterial({ color: 0x8de8f2, map: waterTex, roughness: 0.28, metalness: 0.08 });
+    this.waterTex = waterTex;
     const ocean = new THREE.Mesh(oceanGeo, oceanMat);
     ocean.rotation.x = -Math.PI / 2;
     ocean.position.y = -0.65;
@@ -239,7 +305,7 @@ export class World {
     this.scene.add(foam);
 
     // Vertex-colored 3D terrain mesh
-    const segs = 88;
+    const segs = 176;
     const size = ISLAND_RADIUS * 2.1;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
     geo.rotateX(-Math.PI / 2);
@@ -270,9 +336,21 @@ export class World {
       } else {
         col.setHex(0x86efac); // Candy Orchard bright mint grass
       }
-      // Subtle path highlight along cardinal roads
-      if ((Math.abs(x) < 4.5 || Math.abs(z) < 4.5) && r > 28 && r < 105) {
-        col.lerp(new THREE.Color(0xfcd34d), 0.55);
+      // Soft transitions between paths and grass
+      const pathDist = Math.min(Math.abs(x), Math.abs(z));
+      if (pathDist < 6 && r > 28 && r < 105) {
+        const edge = Math.max(0, Math.min(1, (6 - pathDist) / 3));
+        col.lerp(new THREE.Color(0xfcd34d), 0.55 * edge);
+      }
+      const lake = lagoonAt(x, z, 3);
+      if (lake) {
+        const d = Math.hypot(x - lake.x, z - lake.z);
+        col.setHex(d < lake.r - 3 ? 0x65b8a8 : 0xf5dfaa);
+        if (d < lake.r - 3) col.lerp(new THREE.Color(0xe8d5a3), 0.35 + 0.25 * Math.sin(x * 0.7 + z * 0.4));
+      } else {
+        const n = Math.sin(x * 0.31 + Math.sin(z * 0.17) * 2) * Math.cos(z * 0.27) * 0.055
+          + Math.sin(x * 0.09 + z * 0.13) * 0.07;
+        col.offsetHSL(0, 0, n);
       }
       colors[i * 3] = col.r;
       colors[i * 3 + 1] = col.g;
@@ -282,12 +360,26 @@ export class World {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
+    const detail = makeCanvasTexture(1024, (ctx, s) => {
+      ctx.fillStyle = '#eeeeee';
+      ctx.fillRect(0, 0, s, s);
+      let seed = 19;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      for (let i = 0; i < 26000; i++) {
+        const v = 190 + Math.floor(rnd() * 65);
+        ctx.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.55)';
+        ctx.fillRect(rnd() * s, rnd() * s, 1 + rnd() * 3, 2 + rnd() * 5);
+      }
+    }, 45);
+    detail.anisotropy = 4;
     const terrain = new THREE.Mesh(
       geo,
-      new THREE.MeshToonMaterial({ vertexColors: true })
+      new THREE.MeshStandardMaterial({ vertexColors: true, map: detail, bumpMap: detail, bumpScale: 0.18, roughness: 0.94 })
     );
     terrain.receiveShadow = true;
     this.scene.add(terrain);
+
+    this.buildLagoons();
 
     // Distant decorative snack islands on the horizon
     const islandPositions = [
@@ -304,6 +396,115 @@ export class World {
       m.position.set(ix, ir * 0.15, iz);
       this.scene.add(m);
     }
+  }
+
+  buildLagoons() {
+    for (const l of LAGOONS) {
+      const water = new THREE.Mesh(
+        new THREE.CircleGeometry(l.r - 0.15, 64),
+        new THREE.MeshStandardMaterial({
+          color: 0x38c8e8, map: this.waterTex, transparent: true, opacity: 0.43,
+          roughness: 0.18, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide
+        })
+      );
+      water.rotation.x = -Math.PI / 2;
+      water.position.set(l.x, l.water, l.z);
+      water.renderOrder = 2;
+      this.scene.add(water);
+      l.mesh = water;
+
+      for (let i = 0; i < 22; i++) {
+        const a = i * 2.399;
+        const d = l.r * (0.35 + 0.5 * ((i * 7) % 22) / 22);
+        const x = l.x + Math.cos(a) * d, z = l.z + Math.sin(a) * d;
+        const color = [0xfb7185, 0xfbbf24, 0xa78bfa, 0x34d399][i % 4];
+        const coral = new THREE.Group();
+        coral.position.set(x, getTerrainHeight(x, z), z);
+        const m = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+        for (let k = 0; k < 3; k++) {
+          const h = 0.7 + ((i + k) % 4) * 0.28;
+          const stem = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, h, 4, 8), m);
+          stem.position.set((k - 1) * 0.3, h / 2, 0);
+          stem.rotation.z = (k - 1) * -0.35;
+          coral.add(stem);
+        }
+        this.scene.add(coral);
+      }
+
+      const inward = Math.atan2(-l.z, -l.x);
+      const dx = Math.cos(inward), dz = Math.sin(inward);
+      l.dock = { x: l.x + dx * (l.r + 2.5), z: l.z + dz * (l.r + 2.5) };
+      const dock = new THREE.Group();
+      dock.position.set(l.x + dx * (l.r - 1), l.water + 0.25, l.z + dz * (l.r - 1));
+      dock.rotation.y = Math.atan2(dx, dz);
+      for (let i = 0; i < 12; i++) {
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.18, 0.58), new THREE.MeshStandardMaterial({ color: i % 2 ? 0xb77945 : 0xc98d55, roughness: 0.85 }));
+        plank.position.z = -3.5 + i * 0.64;
+        plank.receiveShadow = true;
+        dock.add(plank);
+      }
+      for (const sx of [-1.5, 1.5]) for (const sz of [-3.4, 3.4]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 2.4, 10), new THREE.MeshStandardMaterial({ color: 0x8b5a36 }));
+        post.position.set(sx, -0.3, sz);
+        dock.add(post);
+      }
+      this.scene.add(dock);
+
+      for (let i = 0; i < 9; i++) {
+        const a = inward + 1.2 + i * 0.42;
+        const d = l.r - 2.2 - (i % 3) * 0.6;
+        const pad = new THREE.Mesh(new THREE.CircleGeometry(0.65 + (i % 2) * 0.25, 18, 0.2, 5.8), new THREE.MeshStandardMaterial({ color: 0x4ade80, side: THREE.DoubleSide }));
+        pad.rotation.x = -Math.PI / 2;
+        pad.position.set(l.x + Math.cos(a) * d, l.water + 0.04, l.z + Math.sin(a) * d);
+        this.scene.add(pad);
+        if (i % 2 === 0) {
+          const flower = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), new THREE.MeshStandardMaterial({ color: 0xf9a8d4 }));
+          flower.scale.y = 0.55;
+          flower.position.copy(pad.position); flower.position.y += 0.12;
+          this.scene.add(flower);
+        }
+      }
+    }
+    this.buildMeadowDetails();
+  }
+
+  buildMeadowDetails() {
+    // Instanced flowers and soft grass tufts add detail without many draw calls.
+    let seed = 101;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const count = 1400;
+    const grass = new THREE.InstancedMesh(
+      new THREE.ConeGeometry(0.16, 0.65, 5),
+      new THREE.MeshStandardMaterial({ color: 0x65a843, roughness: 1 }), count);
+    const flowers = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.16, 8, 6),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 }), count);
+    const dummy = new THREE.Object3D();
+    const palette = [0xfff7ed, 0xf9a8d4, 0xfde047, 0xc4b5fd, 0xffffff];
+    let n = 0;
+    for (let i = 0; i < count * 3 && n < count; i++) {
+      const a = rnd() * Math.PI * 2, r = 30 + Math.sqrt(rnd()) * 82;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (lagoonAt(x, z, 4) || Math.abs(x) < 5 || Math.abs(z) < 5) continue;
+      if (z > 42 && Math.abs(x) < 75) continue;
+      const y = getTerrainHeight(x, z);
+      const sc = 0.6 + rnd() * 1.1;
+      dummy.position.set(x, y + 0.22 * sc, z);
+      dummy.rotation.set(0, rnd() * 6.28, (rnd() - 0.5) * 0.3);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      grass.setMatrixAt(n, dummy.matrix);
+      dummy.position.set(x + 0.35, y + 0.32, z + 0.15);
+      dummy.scale.setScalar(n % 3 === 0 ? 1 : 0.001);
+      dummy.updateMatrix();
+      flowers.setMatrixAt(n, dummy.matrix);
+      flowers.setColorAt(n, new THREE.Color(palette[n % palette.length]));
+      n++;
+    }
+    grass.count = n; flowers.count = n;
+    grass.instanceMatrix.needsUpdate = true;
+    flowers.instanceMatrix.needsUpdate = true;
+    this.scene.add(grass, flowers);
   }
 
   buildGummyPlaza() {
@@ -713,6 +914,10 @@ export class World {
   }
 
   update(dt, time) {
+    if (this.waterTex) {
+      this.waterTex.offset.x = (time * 0.012) % 1;
+      this.waterTex.offset.y = (time * 0.008) % 1;
+    }
     for (const p of this.animatedProps) {
       if (p.kind === 'spin') {
         p.mesh.rotation.y += dt * p.speed;
@@ -743,6 +948,7 @@ export class World {
           if (Math.hypot(dx, dz) < radius + 0.35) { ok = false; break; }
         }
       }
+      if (ok && lagoonAt(sx, sz, 1)) ok = false;
       if (ok && Math.hypot(sx, sz) < PLAYABLE_RADIUS - 4) return { x: sx, z: sz };
       const ang = attempt * 1.1;
       const dist = 2.2 + attempt * 0.85;
@@ -765,6 +971,7 @@ export class World {
     for (let iter = 0; iter < 4; iter++) {
       let pushed = false;
       for (const c of this.colliders) {
+        if (c.built && entity.y + 2 < c.bottomY) continue;
         // Allow stepping onto or jumping over low obstacles
         if (entity.y >= c.topY - stepUpMax) {
           // If player is above obstacle footprint, support standing on it
@@ -831,6 +1038,9 @@ export class World {
       if (!pushed) break;
     }
 
+    const built = builtGround(this, entity, x, z);
+    if (built > groundY) groundY = built;
+
     entity.x = x;
     entity.z = z;
     return { groundY, slid, hitLabel };
@@ -841,6 +1051,7 @@ export class World {
     if (y <= getTerrainHeight(x, z) + 0.05) return true;
     for (const c of this.colliders) {
       if (y > c.topY) continue;
+      if (c.built && y < c.bottomY) continue;
       if (c.type === 'circle') {
         if (Math.hypot(x - c.x, z - c.z) < c.r + r) return true;
       } else {

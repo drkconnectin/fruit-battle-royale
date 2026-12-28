@@ -1,5 +1,6 @@
 // Expressive Original Cartoon Snack Fighters with Squash-and-Stretch Animation
 import * as THREE from '../vendor/three.module.min.js';
+import { makeDinosaur, avatarSettings } from './dinosaurs.js';
 
 export const SNACK_ROSTER = [
   { id: 'citrus', name: 'Sunny Citrus', bodyColor: 0xf97316, accentColor: 0xfef08a, shape: 'round' },
@@ -10,7 +11,7 @@ export const SNACK_ROSTER = [
   { id: 'gummy', name: 'Gummy Chief', bodyColor: 0xec4899, accentColor: 0xfbcfe8, shape: 'cube' }
 ];
 
-export function createSnackFighter(rosterEntry, costumeId = 'classic', gliderId = 'citrus') {
+export function createSnackFighter(rosterEntry, costumeId = 'classic', gliderId = 'citrus', playerSlot = -1) {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
@@ -138,7 +139,7 @@ export function createSnackFighter(rosterEntry, costumeId = 'classic', gliderId 
   gliderGroup.add(canopy);
   root.add(gliderGroup);
 
-  return {
+  const rig = {
     root,
     bodyGroup,
     leftArm,
@@ -150,6 +151,12 @@ export function createSnackFighter(rosterEntry, costumeId = 'classic', gliderId 
     squashVel: 0,
     walkPhase: 0
   };
+  const custom = playerSlot >= 0 ? avatarSettings(playerSlot) : null;
+  if (!custom || custom.enabled) {
+    const index = Math.max(0, SNACK_ROSTER.indexOf(rosterEntry));
+    makeDinosaur(rig, rosterEntry, playerSlot >= 0 ? playerSlot : index + Math.floor(Math.random()*3), custom);
+  }
+  return rig;
 }
 
 export function animateSnackFighter(rig, dt, speed, isDropping, hitFlash) {

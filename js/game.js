@@ -14,6 +14,12 @@ import {
   OnlineRoom, onlineParam, makeRoomCode, cleanTrashTalk, speak, createRecognizer
 } from './features.js';
 
+import { spawnAdventureVehicles, clearAdventure, updateAdventure, setSpecialCamera, createChocolateBar, releaseVehicle, fireChocolate, callAdventureVehicle } from './adventure.js';
+import { Duels } from './duels.js';
+import { Building } from './building.js';
+import { AdventureUI } from './adventure-ui.js';
+import { LAGOONS } from './world.js';
+
 const GRAVITY = 28;
 const JUMP_VEL = 11.8;
 const PLAYER_EYE_HEIGHT = 1.68;
@@ -124,7 +130,11 @@ class FruitRoyaleGame {
     this.initPhoneBridge();
     this.initUI();
     this.refreshLobbyGamification();
+    this.duels = new Duels(this);
+    this.building = new Building(this);
+    this.adventureUI = new AdventureUI(this);
     this.initOnlineAndSocial();
+    this.adventureUI.addLobbyButtons();
 
     this.lastTime = performance.now();
     this.loop = this.loop.bind(this);
@@ -258,6 +268,12 @@ class FruitRoyaleGame {
         this.equipWeapon(h, weaponId);
       }
     };
+    window.__FRUIT_ROYALE__.adventure = {
+      game: this,
+      duels: this.duels,
+      building: this.building,
+      ui: this.adventureUI
+    };
   }
 
   initThree() {
@@ -351,6 +367,10 @@ class FruitRoyaleGame {
     });
     window.addEventListener('keydown', e => {
       if (this.state !== 'playing' || e.repeat) return;
+      if (e.code === 'KeyG' && this.onlineRole === 'guest') {
+        this.online?.send({ type: 'adventure', to: 'host', action: 'car' });
+        return;
+      }
       if (e.code === 'KeyG' && this.humans[0]) toggleCar(this, this.humans[0]);
       if (e.code === 'Semicolon' && this.humans[1]) toggleCar(this, this.humans[1]);
     });
@@ -566,6 +586,10 @@ class FruitRoyaleGame {
   }
 
   clearMatchEntities() {
+    this.duels?.clear();
+    this.building?.clear();
+    this.adventureUI?.clear();
+    clearAdventure(this);
     if (this.world) {
       clearCars(this);
       clearMonsters(this);
@@ -618,7 +642,7 @@ class FruitRoyaleGame {
       const ang = (i / this.playerCount) * Math.PI * 2 + 0.35;
       const dist = 24 + (i % 2) * 14;
       const safe = this.world.findSafeSpawn(Math.cos(ang) * dist, Math.sin(ang) * dist, 1.2);
-      const rig = createSnackFighter(roster, costume, glider);
+      const rig = createSnackFighter(roster, costume, glider, i);
       this.scene.add(rig.root);
 
       const cam = new THREE.PerspectiveCamera(74, 1, 0.12, 420);
@@ -752,6 +776,8 @@ class FruitRoyaleGame {
     }
 
     spawnCars(this);
+    spawnAdventureVehicles(this);
+    this.building?.start();
     spawnMonsters(this);
     if (this.mode === 'roam') this.stormMesh.visible = false;
 
@@ -865,6 +891,7 @@ class FruitRoyaleGame {
     });
     fighter.hud = refs;
     this.paneEls.push(refs);
+    this.adventureUI?.attach(fighter);
   }
 
   equipWeapon(fighter, weaponId) {
@@ -989,7 +1016,8 @@ class FruitRoyaleGame {
     if (carBtn && !fighter.carLatch && this.state === 'playing' && !fighter.dropping) toggleCar(this, fighter);
     fighter.carLatch = carBtn;
 
-    return { moveX, moveZ, lookX, lookY, jump, shoot, interact, zoom };
+    const result = { moveX, moveZ, lookX, lookY, jump, shoot, interact, zoom };
+    return this.adventureUI ? this.adventureUI.input(fighter, result) : result;
   }
 
   tryOpenNearbyCrate(fighter, maxDist = 4.0) {
@@ -1025,7 +1053,7 @@ class FruitRoyaleGame {
   }
 
   fireWeapon(fighter) {
-    if (!fighter.alive || fighter.dropping || fighter.fireCd > 0) return;
+    if (!fighter.alive || fighter.dropping || fighter.fireCd > 0 || fighter.duel) return;
     const w = WEAPON_MAP[fighter.weaponId] || WEAPONS[0];
     fighter.fireCd = w.fireRate;
     fighter.recoil = 1.0;
@@ -1103,7 +1131,7 @@ class FruitRoyaleGame {
   }
 
   applyDamage(target, amount, attacker, weapon, isCrit = false) {
-    if (!target.alive) return;
+    if (!target.alive || target.duel) return;
     let dmg = amount;
     if (target.shield > 0) {
       const absorbed = Math.min(target.shield, dmg);
@@ -1129,6 +1157,7 @@ class FruitRoyaleGame {
       return;
     }
     if (target.hp <= 0) {
+      releaseVehicle(target);
       target.alive = false;
       target.rig.root.visible = false;
       this.spawnBurst(target.x, target.y + 1.3, target.z, target.roster.bodyColor, 20);
@@ -1296,6 +1325,26 @@ class FruitRoyaleGame {
   onOnlineMessage(m) {
     const st = document.getElementById('online-status');
     if (m.type === 'talk') { this.showTalk(m.name, m.text, false); return; }
+    if (this.onlineRole === 'host' && (m.type === 'duel' || m.type === 'adventure' || m.type === 'build')) {
+      const guest = this.onlineGuests.get(m.from);
+      const rf = guest && this.remotes.find(r => r.id === guest.fighterId);
+      if (!rf || this.state !== 'playing') return;
+      guest.last = Date.now();
+      if (m.type === 'duel') this.duels.act(rf, m.action);
+      else if (m.type === 'build') {
+        if (m.action && m.action.type !== 'city') this.building.command(rf, m.action);
+      } else if (!rf.duel && rf.alive) {
+        if (m.action === 'chocolate') fireChocolate(this, rf);
+        else if (m.action === 'fly' || m.action === 'sub') callAdventureVehicle(this, rf, m.action);
+        else if (m.action === 'car') toggleCar(this, rf);
+        else if (m.action === 'switch') this.cycleWeapon(rf);
+      }
+      return;
+    }
+    if (this.onlineRole === 'guest' && m.type === 'duelView') {
+      this.duels.receiveGuest(m);
+      return;
+    }
     if (this.onlineRole === 'host') {
       if (m.type === 'join') {
         if (!this.onlineGuests.has(m.from) && this.onlineGuests.size < 5) this.onlineGuests.set(m.from, { name: m.name || 'Online Friend', fighterId: null, last: Date.now() });
@@ -1340,7 +1389,11 @@ class FruitRoyaleGame {
     const f = { slot: 0 };
     const inp = this.readHumanInput(f);
     this.guestInputAcc = (this.guestInputAcc || 0) + 1;
-    this.online.send({ type: 'ginput', to: 'host', input: { moveX: inp.moveX, moveZ: inp.moveZ, lookX: inp.lookX, lookY: inp.lookY, jump: inp.jump, shoot: inp.shoot, interact: inp.interact, zoom: inp.zoom, car: false } });
+    const me = this.fighters.find(x => x.id === this.guestFighterId);
+    const blocked = this.duels?.blocked(me);
+    this.online.send({ type: 'ginput', to: 'host', input: blocked
+      ? { moveX: 0, moveZ: 0, lookX: 0, lookY: 0, jump: false, shoot: false, interact: false, zoom: false, car: false }
+      : { moveX: inp.moveX, moveZ: inp.moveZ, lookX: inp.lookX, lookY: inp.lookY, jump: inp.jump, shoot: inp.shoot, interact: inp.interact, zoom: inp.zoom, car: false, down: !!inp.down, sprint: !!inp.sprint } });
   }
 
   applySnapshot(snap) {
@@ -1376,7 +1429,8 @@ class FruitRoyaleGame {
       const c = this.cars[i];
       if (!c) return;
       c.x = sc.x; c.z = sc.z; c.yaw = sc.yaw; c.speed = sc.speed;
-      c.y = getTerrainHeight(c.x, c.z);
+      c.y = Number.isFinite(sc.y) ? sc.y : getTerrainHeight(c.x, c.z);
+      c.occupied = !!sc.occupied;
       c.mesh.position.set(c.x, c.y, c.z);
       c.mesh.rotation.y = c.yaw;
     });
@@ -1401,6 +1455,28 @@ class FruitRoyaleGame {
       }
       g.mesh.position.set(sg[0], sg[1], sg[2]);
     });
+    this.building?.apply(snap.building);
+    if (Array.isArray(snap.chocolates)) {
+      if (!this.chocolates) this.chocolates = [];
+      while (this.chocolates.length > snap.chocolates.length) {
+        const c = this.chocolates.pop(); this.scene.remove(c.mesh);
+      }
+      snap.chocolates.forEach((sc, i) => {
+        let c = this.chocolates[i];
+        if (!c) {
+          const mesh = createChocolateBar(); this.scene.add(mesh);
+          c = { mesh }; this.chocolates.push(c);
+        }
+        c.mesh.position.set(sc[0], sc[1], sc[2]);
+        c.mesh.rotation.set(sc[3], sc[4], 0, 'YXZ');
+      });
+    }
+    const guestMe = this.fighters.find(f => f.id === this.guestFighterId);
+    if (guestMe) {
+      const driven = this.cars.find((c, i) => snap.cars[i]?.driver === guestMe.id);
+      guestMe.car = driven || null;
+      if (driven?.kind) setSpecialCamera(this, guestMe);
+    }
     if (snap.state === 'summary' && this.state === 'playing') { this.state = 'summary'; }
     const me = this.humans[0];
     if (me) this.updatePaneHUD(me, 0.016);
@@ -1416,7 +1492,9 @@ class FruitRoyaleGame {
       matchTime: r2(this.matchTime), stormRadius: r2(this.stormRadius),
       humans: this.humans.map(h => h.id),
       fighters: this.fighters.map(f => ({ id: f.id, name: f.name, x: r2(f.x), y: r2(f.y), z: r2(f.z), yaw: r2(f.yaw), pitch: r2(f.pitch || 0), hp: Math.round(f.hp), shield: Math.round(f.shield), alive: f.alive, dropping: !!f.dropping, fov: f.camera ? r2(f.camera.fov) : 74 })),
-      cars: this.cars.map(c => ({ x: r2(c.x), z: r2(c.z), yaw: r2(c.yaw), speed: r2(c.speed) })),
+      cars: this.cars.map(c => ({ x: r2(c.x), y: r2(c.y), z: r2(c.z), yaw: r2(c.yaw), speed: r2(c.speed), occupied: !!c.driver, driver: c.driver ? c.driver.id : null })),
+      building: this.building?.snapshot(),
+      chocolates: (this.chocolates || []).map(c => [r2(c.mesh.position.x), r2(c.mesh.position.y), r2(c.mesh.position.z), r2(c.mesh.rotation.x), r2(c.mesh.rotation.y)]),
       monsters: this.monsters.map(m => ({ x: r2(m.x), z: r2(m.z), yaw: r2(m.yaw), alive: m.alive, vomiting: m.vomiting > 0 })),
       globs: this.sugarGlobs.map(g => [r2(g.x), r2(g.y), r2(g.z)])
     });
@@ -1499,6 +1577,7 @@ class FruitRoyaleGame {
 
   updateBot(bot, dt) {
     if (!bot.alive) return;
+    if (bot.duel) return;
     if (bot.dropping) {
       bot.y -= DROP_SPEED * dt;
       const gy = getTerrainHeight(bot.x, bot.z);
@@ -1516,7 +1595,7 @@ class FruitRoyaleGame {
     // Find nearest living opponent
     let target = null, bestD = 55;
     for (const other of this.fighters) {
-      if (other === bot || !other.alive || other.dropping) continue;
+      if (other === bot || !other.alive || other.dropping || other.duel) continue;
       const d = Math.hypot(other.x - bot.x, other.z - bot.z);
       if (d < bestD) { bestD = d; target = other; }
     }
@@ -1569,6 +1648,9 @@ class FruitRoyaleGame {
     }
 
     const inp = this.readHumanInput(h);
+    if (h.duel || this.duels?.menus.has(h.id) || this.building?.cityPlayer === h) {
+      Object.assign(inp, { moveX: 0, moveZ: 0, lookX: 0, lookY: 0, jump: false, shoot: false, interact: false, zoom: false, down: false, sprint: false });
+    }
     const turnSpeed = 2.45;
     h.yaw -= inp.lookX * turnSpeed * dt;
     h.pitch = Math.max(-1.15, Math.min(1.15, h.pitch - inp.lookY * turnSpeed * dt));
@@ -1611,7 +1693,8 @@ class FruitRoyaleGame {
       if (h.vmRoot) h.vmRoot.visible = true;
 
       // Ground & air movement with zero-stick sliding collision
-      const moveRes = this.world.moveWithSlidingCollision(h, mx * PLAYER_SPEED * dt, mz * PLAYER_SPEED * dt, 0.85);
+      const walkSpeed = PLAYER_SPEED * (inp.sprint ? 1.65 : 1);
+      const moveRes = this.world.moveWithSlidingCollision(h, mx * walkSpeed * dt, mz * walkSpeed * dt, 0.85);
       const groundY = moveRes.groundY;
 
       h.vy -= GRAVITY * dt;
@@ -1703,6 +1786,8 @@ class FruitRoyaleGame {
         h.z + Math.cos(h.car.yaw) * 0.7
       );
     }
+
+    if (h.car?.kind) setSpecialCamera(this, h);
 
     // Animate 3D first-person weapon viewmodel
     if (h.vmRoot) {
@@ -1809,6 +1894,11 @@ class FruitRoyaleGame {
     ctx.arc(cx, cy, Math.max(2, this.stormRadius * scale), 0, Math.PI * 2);
     ctx.stroke();
 
+    ctx.fillStyle = '#22b8dc';
+    for (const l of LAGOONS) {
+      ctx.beginPath(); ctx.arc(cx + l.x * scale, cy + l.y * 0 + l.z * scale, Math.max(3, l.r * scale), 0, Math.PI * 2); ctx.fill();
+    }
+
     // Unopened crates (gold dots)
     ctx.fillStyle = '#facc15';
     for (const c of this.world.crates) {
@@ -1825,8 +1915,10 @@ class FruitRoyaleGame {
       ctx.fill();
     }
 
-    ctx.fillStyle = '#22d3ee';
-    for (const c of this.cars) ctx.fillRect(cx + c.x * scale - 2.5, cy + c.z * scale - 2.5, 5, 5);
+    for (const c of this.cars) {
+      ctx.fillStyle = c.kind === 'fly' ? '#a855f7' : c.kind === 'sub' ? '#facc15' : '#22d3ee';
+      ctx.fillRect(cx + c.x * scale - 2.5, cy + c.z * scale - 2.5, 5, 5);
+    }
     ctx.fillStyle = '#a21caf';
     for (const m of this.monsters) {
       if (!m.alive) continue;
@@ -1878,7 +1970,7 @@ class FruitRoyaleGame {
 
       // Hit fighter check
       for (const f of this.fighters) {
-        if (!f.alive || f.dropping || f === p.owner) continue;
+        if (!f.alive || f.dropping || f === p.owner || f.duel) continue;
         const dx = f.x - p.x;
         const dz = f.z - p.z;
         const dy = (f.y + 1.25) - p.y;
@@ -1945,6 +2037,7 @@ class FruitRoyaleGame {
   }
 
   renderSplitScreen() {
+    if (this.building?.renderCity()) return;
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
     if (this.onlineRole === 'guest') {
@@ -1984,7 +2077,7 @@ class FruitRoyaleGame {
 
       // Hide own 3rd-person body & other players' FP viewmodels for THIS camera!
       for (const other of this.humans) {
-        other.rig.root.visible = other.alive && other !== player;
+        other.rig.root.visible = other.alive && other !== player && !other.car?.kind;
         if (other.vmRoot) other.vmRoot.visible = !other.dropping && other === player && other.alive && !other.car;
         if (other.fpGlider) other.fpGlider.visible = other.dropping && other === player && other.alive;
       }
@@ -1996,9 +2089,12 @@ class FruitRoyaleGame {
 
   loop(now) {
     requestAnimationFrame(this.loop);
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const elapsed = Math.max(0, (now - this.lastTime) / 1000);
+    const dt = Math.min(0.05, elapsed);
+    this.realDt = Math.min(0.5, elapsed);
     this.lastTime = now;
     const time = now * 0.001;
+    this.lastDt = dt;
 
     this.world.update(dt, time);
 
@@ -2053,6 +2149,10 @@ class FruitRoyaleGame {
 
       this.updateProjectiles(dt);
       this.updateParticles(dt);
+      updateAdventure(this, dt);
+      this.duels.update(this.realDt ?? dt);
+      this.building.update(dt);
+      this.adventureUI.update(dt);
 
       // Expire feed items
       for (let i = this.elimFeed.length - 1; i >= 0; i--) {
@@ -2067,6 +2167,10 @@ class FruitRoyaleGame {
       this.mouseDeltaY = 0;
     }
 
+    if (this.state !== 'playing') {
+      this.duels?.render(false);
+      this.building?.refresh(false);
+    }
     this.renderSplitScreen();
   }
 }
