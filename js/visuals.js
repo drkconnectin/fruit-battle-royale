@@ -158,7 +158,8 @@ function bladeTexture(){
 
 const SKY_VERT='varying vec3 vWorld; void main(){ vWorld=(modelMatrix*vec4(position,1.0)).xyz; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}';
 const SKY_FRAG=[
-'varying vec3 vDir;',
+'varying vec3 vWorld;',
+'uniform vec3 uCam;',
 'uniform float uTime;',
 'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
 'float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);',
