@@ -768,12 +768,12 @@ function drawHud(v, f) {
   ctx.fillStyle = COLORS[v.slot]; ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(v.x + pad, v.y + pad, small ? 150 : 190, 34, 12); else ctx.rect(v.x + pad, v.y + pad, 190, 34); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.font = 'bold 20px "Trebuchet MS", sans-serif'; ctx.textAlign = 'left'; ctx.fillText('P' + (v.slot + 1) + '  ' + f.name.slice(0, 10), v.x + pad + 10, v.y + pad + 24);
   // health
-  var bw = Math.min(240, v.w * 0.46), by = v.y + pad + 34 + 62;
-  ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(v.x + pad, by, bw, 18);
-  ctx.fillStyle = '#5cf06a'; ctx.fillRect(v.x + pad, by, bw * clamp(f.hp / 100, 0, 1), 18);
-  ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(v.x + pad, by - 10, bw, 7);
-  ctx.fillStyle = '#6fd0ff'; ctx.fillRect(v.x + pad, by - 10, bw * clamp(f.shield / 100, 0, 1), 7);
-  ctx.fillStyle = '#fff'; ctx.font = 'bold 14px sans-serif'; ctx.fillText(Math.ceil(f.hp) + ' HP', v.x + pad + 6, by + 14);
+  var bw = Math.min(240, v.w * 0.46), hy = v.y + pad + 78, by = hy;
+  ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(v.x + pad, hy, bw, 18);
+  ctx.fillStyle = '#5cf06a'; ctx.fillRect(v.x + pad, hy, bw * clamp(f.hp / 100, 0, 1), 18);
+  ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(v.x + pad, hy - 9, bw, 7);
+  ctx.fillStyle = '#6fd0ff'; ctx.fillRect(v.x + pad, hy - 9, bw * clamp(f.shield / 100, 0, 1), 7);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 14px sans-serif'; ctx.fillText(Math.ceil(f.hp) + ' HP', v.x + pad + 6, hy + 14);
   // weapon
   var W = WEAPONS[f.weapon];
   ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(v.x + pad, by - 44, bw, 28, 8); else ctx.rect(v.x + pad, by - 44, bw, 28); ctx.fill();
@@ -797,7 +797,7 @@ function drawHud(v, f) {
   G.fighters.forEach(function (o) { if (o.alive && o.human) { ctx.fillStyle = COLORS[o.slot]; circle(mx + o.x * sc, my + o.y * sc, o === f ? 5 : 3); ctx.fill(); } });
   ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.strokeRect(mx, my, ms, ms);
   // feed (first view only draws global feed)
-  if (v.slot === 0) { ctx.textAlign = 'left'; ctx.font = 'bold 14px sans-serif'; G.feed.forEach(function (fd, i) { ctx.globalAlpha = clamp(4.5 - fd.t, 0, 1); ctx.fillStyle = '#fff'; ctx.fillText(fd.text, v.x + pad, v.y + 70 + i * 18); }); ctx.globalAlpha = 1; }
+  if (v.slot === 0) { ctx.textAlign = 'left'; ctx.font = 'bold 14px sans-serif'; G.feed.forEach(function (fd, i) { ctx.globalAlpha = clamp(4.5 - fd.t, 0, 1); ctx.fillStyle = '#fff'; ctx.fillText(fd.text, v.x + pad, v.y + pad + 112 + i * 18); }); ctx.globalAlpha = 1; }
   // center messages
   ctx.textAlign = 'center';
   if (G.mode === 'drop' && f.human) { ctx.font = 'bold ' + (small ? 22 : 32) + 'px "Trebuchet MS", sans-serif'; ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,.5)'; var msg = 'Steer your landing! Hold shoot to dive'; ctx.strokeText(msg, v.x + v.w / 2, v.y + v.h * 0.2); ctx.fillStyle = '#fff'; ctx.fillText(msg, v.x + v.w / 2, v.y + v.h * 0.2); }
