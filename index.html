@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="author" content="Dr. Michael Kanevsky">
+<meta name="description" content="Fruit Royale: a silly island battle royale where the blasters shoot fruits, vegetables, and candies. Two to six players on one split screen.">
+<title>Fruit Royale</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game" aria-label="Fruit Royale game"></canvas>
+<div id="lobby" class="lobby">
+  <div class="lobby-card">
+    <header class="title-row">
+      <h1><span class="t1">FRUIT</span> <span class="t2">ROYALE</span></h1>
+      <p class="tag">Drop in. Loot snacks. Dodge the sour cloud. Last snack standing wins!</p>
+    </header>
+    <div class="lobby-grid">
+      <section class="panel setup">
+        <h2>Players on this screen</h2>
+        <div class="count-row" id="count-row" role="group" aria-label="Number of players"></div>
+        <div id="slots" class="slots"></div>
+        <div class="opt-row">
+          <label>Snack fighters on the island
+            <select id="total"><option value="12">12</option><option value="16" selected>16</option><option value="24">24</option></select>
+          </label>
+          <label class="chk"><input type="checkbox" id="touch-opt"> Touch sticks</label>
+          <label class="chk"><input type="checkbox" id="sound-opt" checked> Sound</label>
+        </div>
+        <button id="start" class="start-btn" type="button">DROP IN!</button>
+        <p class="hint">Keyboard: P1 WASD + Space · P2 Arrows + Enter · P3 IJKL + U · P4 TFGH + R · P5 Numpad 8456 + 0 · P6 ZXC V + B. Aim follows where you move; P1 can also aim with the mouse and click to shoot.</p>
+        <p class="hint">Bluetooth or USB controller: left stick moves, right stick aims and fires, RT or A shoots, B or X uses your power-up, Start begins the match.</p>
+      </section>
+      <aside class="panel qr-panel">
+        <h2>Scan to join</h2>
+        <div id="qr" class="qr"></div>
+        <div class="room">Room <b id="room-code">····</b></div>
+        <p id="phone-status" class="hint">Opening a phone room…</p>
+        <p id="join-url" class="url"></p>
+        <div id="phones" class="phones"></div>
+      </aside>
+    </div>
+    <footer class="credit">Fruit Royale · Dr. Michael Kanevsky</footer>
+  </div>
+</div>
+<div id="controller-root" hidden></div>
+<script defer src="vendor/peerjs.min.js"></script>
+<script defer src="phone-bridge.js"></script>
+<script defer src="game.js"></script>
+</body>
+</html>
