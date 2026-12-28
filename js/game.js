@@ -1,11 +1,18 @@
 // Fruit Royale — First-Person Split-Screen 3D Battle Royale
-// Created for Dr. Michael Kanevsky
+// Created for docbeatz
 import * as THREE from '../vendor/three.module.min.js';
 import { World, getTerrainHeight, getBiomeName, PLAYABLE_RADIUS } from './world.js';
 import { WEAPONS, WEAPON_MAP, createWeaponViewModel } from './weapons.js';
 import { SNACK_ROSTER, createSnackFighter, animateSnackFighter } from './characters.js';
 import { SoundFX } from './audio.js';
 import { Progression, COSTUMES, GLIDERS, xpForLevel } from './gamification.js';
+import {
+  BASE_FOV, ZOOM_FOV, PUBLIC_GAME_URL, MISSIONS,
+  spawnCars, clearCars, nearestCar, toggleCar, driveCar, updateIdleCars,
+  spawnMonsters, clearMonsters, updateMonsters, projectileHitsMonster, damageMonster,
+  startRoamState, updateRoam, clearRoam, addHeat,
+  OnlineRoom, onlineParam, makeRoomCode, cleanTrashTalk, speak, createRecognizer
+} from './features.js';
 
 const GRAVITY = 28;
 const JUMP_VEL = 11.8;
@@ -92,17 +99,32 @@ class FruitRoyaleGame {
 
     this.fighters = [];
     this.humans = [];
+    this.remotes = [];
     this.projectiles = [];
     this.particles = [];
     this.paneEls = [];
     this.elimFeed = [];
     this.phoneHost = null;
+    this.cars = [];
+    this.monsters = [];
+    this.sugarGlobs = [];
+    this.remotes = [];
+    this.mode = 'royale'; // 'royale' | 'roam'
+    this.rightMouseDown = false;
+    this.touchZoom = new Set();
+    this.online = null;
+    this.onlineRole = null;
+    this.onlineGuests = new Map();
+    this.guestFighterId = null;
+    this.trashTalkOn = true;
+    this.talkLog = [];
 
     this.initThree();
     this.initInput();
     this.initPhoneBridge();
     this.initUI();
     this.refreshLobbyGamification();
+    this.initOnlineAndSocial();
 
     this.lastTime = performance.now();
     this.loop = this.loop.bind(this);
@@ -192,6 +214,43 @@ class FruitRoyaleGame {
         this.fireWeapon(h);
         return true;
       },
+      getExtras: () => ({
+        mode: this.mode,
+        playerCount: this.playerCount,
+        humans: this.humans.length,
+        fovs: this.humans.map(h => +h.camera.fov.toFixed(1)),
+        zoom: this.humans.map(h => +(h.zoomT || 0).toFixed(2)),
+        cars: this.cars.map(c => ({ id: c.id, name: c.name, x: +c.x.toFixed(2), z: +c.z.toFixed(2), yaw: +c.yaw.toFixed(2), speed: +c.speed.toFixed(2), driver: c.driver ? c.driver.id : null })),
+        monsters: this.monsters.map(m => ({ id: m.id, name: m.name, x: +m.x.toFixed(2), z: +m.z.toFixed(2), alive: m.alive, hp: m.hp, vomiting: m.vomiting > 0, vomitCount: m.vomitCount, speed: +(m.lastSpeed || 0).toFixed(2) })),
+        sugarGlobs: this.sugarGlobs.length,
+        sugarHits: this.sugarHits || 0,
+        inCar: this.humans.map(h => h.car ? h.car.id : null),
+        driven: this.humans.map(h => +(h.drivenDistance || 0).toFixed(1)),
+        wanted: this.humans.map(h => h.wanted || 0),
+        missions: this.humans.map(h => ({ index: h.mission || 0, title: MISSIONS[(h.mission || 0) % MISSIONS.length].title, done: h.missionsDone || 0, progress: h.missionProgress || 0, target: h.missionTarget })),
+        remotes: this.remotes.map(r => ({ id: r.id, x: +r.x.toFixed(2), z: +r.z.toFixed(2), alive: r.alive })),
+        online: this.online ? { role: this.onlineRole, code: this.online.code, guests: this.onlineGuests.size, relay: !!(this.online.relay && this.online.relay.ok) } : null,
+        guestFighterId: this.guestFighterId,
+        talkLog: this.talkLog.slice(-5),
+        trashTalkOn: this.trashTalkOn
+      }),
+      setMode: (m) => { this.mode = m === 'roam' ? 'roam' : 'royale'; },
+      toggleCarHuman: (idx = 0) => toggleCar(this, this.humans[idx]),
+      monsterVomitNow: (idx = 0) => { const m = this.monsters[idx]; if (m) m.vomitCd = 0; },
+      placeMonsterNear: (mIdx, hIdx, dist = 10) => {
+        const m = this.monsters[mIdx], h = this.humans[hIdx];
+        if (!m || !h) return null;
+        const safe = this.world.findSafeSpawn(h.x - Math.sin(h.yaw) * dist, h.z - Math.cos(h.yaw) * dist, 1.4);
+        m.x = safe.x; m.z = safe.z; m.y = getTerrainHeight(safe.x, safe.z); m.vomitCd = 0.3;
+        return { x: m.x, z: m.z };
+      },
+      placeCarNear: (cIdx, hIdx, dist = 4) => {
+        const c = this.cars[cIdx], h = this.humans[hIdx];
+        if (!c || !h) return null;
+        const safe = this.world.findSafeSpawn(h.x - Math.sin(h.yaw) * dist, h.z - Math.cos(h.yaw) * dist, 2.4);
+        c.x = safe.x; c.z = safe.z; c.y = getTerrainHeight(safe.x, safe.z); c.collider.x = c.x; c.collider.z = c.z;
+        return { x: c.x, z: c.z };
+      },
       giveWeapon: (idx, weaponId) => {
         const h = this.humans[idx];
         if (!h || !WEAPON_MAP[weaponId]) return;
@@ -268,12 +327,16 @@ class FruitRoyaleGame {
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.mouseDown = false;
+      this.rightMouseDown = false;
+      this.touchZoom.clear();
       this.dragging = false;
     });
 
+    this.canvas.addEventListener('contextmenu', e => e.preventDefault());
     this.canvas.addEventListener('mousedown', e => {
       this.sound.unlock();
       if (this.state !== 'playing') return;
+      if (e.button === 2) { this.rightMouseDown = true; return; }
       if (e.button === 0) {
         this.mouseDown = true;
         this.dragging = true;
@@ -281,9 +344,15 @@ class FruitRoyaleGame {
       }
     });
 
-    window.addEventListener('mouseup', () => {
+    window.addEventListener('mouseup', e => {
       this.mouseDown = false;
       this.dragging = false;
+      if (!e || e.button === 2 || e.button === undefined) this.rightMouseDown = false;
+    });
+    window.addEventListener('keydown', e => {
+      if (this.state !== 'playing' || e.repeat) return;
+      if (e.code === 'KeyG' && this.humans[0]) toggleCar(this, this.humans[0]);
+      if (e.code === 'Semicolon' && this.humans[1]) toggleCar(this, this.humans[1]);
     });
 
     window.addEventListener('mousemove', e => {
@@ -497,6 +566,11 @@ class FruitRoyaleGame {
   }
 
   clearMatchEntities() {
+    if (this.world) {
+      clearCars(this);
+      clearMonsters(this);
+      clearRoam(this);
+    }
     for (const f of this.fighters) {
       this.scene.remove(f.rig.root);
       if (f.camera) this.scene.remove(f.camera);
@@ -567,6 +641,19 @@ class FruitRoyaleGame {
       fpGlider.add(rim);
       cam.add(fpGlider);
 
+      const wheelRig = new THREE.Group();
+      const wheelRing = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.045, 8, 20), new THREE.MeshToonMaterial({ color: 0x7c2d12 }));
+      wheelRig.add(wheelRing);
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.03), new THREE.MeshToonMaterial({ color: 0xfde68a }));
+      wheelRig.add(spoke);
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.22, 0.3), new THREE.MeshToonMaterial({ color: 0xf9a8d4 }));
+      dash.position.set(0, -0.2, -0.12);
+      wheelRig.add(dash);
+      wheelRig.position.set(-0.22, -0.40, -0.80);
+      wheelRig.rotation.x = -0.35;
+      wheelRig.visible = false;
+      cam.add(wheelRig);
+
       const fighter = {
         id: 'P' + (i + 1),
         slot: i,
@@ -607,6 +694,7 @@ class FruitRoyaleGame {
         comboTimer: 0,
         touchCrateTimer: 0,
         bannerText: 'SKY DROP! Steer your landing!',
+        wheelRig,
         bannerTimer: 3.2
       };
 
@@ -662,6 +750,46 @@ class FruitRoyaleGame {
       };
       this.fighters.push(bot);
     }
+
+    spawnCars(this);
+    spawnMonsters(this);
+    if (this.mode === 'roam') this.stormMesh.visible = false;
+
+    if (this.onlineRole === 'host') {
+      let k = 0;
+      for (const [gid, g] of this.onlineGuests) {
+        const rf = this.createRemoteFighter(gid, g.name, k++);
+        g.fighterId = rf.id;
+      }
+      this.online.send({ type: 'start', to: 'all', mode: this.mode, ids: [...this.onlineGuests].map(([gid, g]) => ({ gid, fid: g.fighterId })) });
+    }
+    if (this.mode === 'roam') startRoamState(this);
+  }
+
+  createRemoteFighter(gid, name, k) {
+    const roster = SNACK_ROSTER[(k + 3) % SNACK_ROSTER.length];
+    const base = this.humans[0] || { x: 0, z: 20 };
+    const safe = this.world.findSafeSpawn(base.x + 4 + k * 3, base.z + 3, 1.2);
+    const rig = createSnackFighter(roster, COSTUMES[k % 5].id, GLIDERS[k % 4].id);
+    this.scene.add(rig.root);
+    const cam = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.12, 420);
+    cam.rotation.order = 'YXZ';
+    this.scene.add(cam);
+    const rf = {
+      id: 'R' + gid, gid, slot: -1, isHuman: true, isRemote: true, remoteInput: null,
+      name: (name || 'Online Guest').slice(0, 16),
+      roster, rig, camera: cam, vmRoot: null, fpGlider: null,
+      x: safe.x, y: getTerrainHeight(safe.x, safe.z), z: safe.z, vy: 0,
+      yaw: Math.atan2(safe.x, safe.z), pitch: 0,
+      hp: 100, maxHp: 100, shield: 50, maxShield: 100, alive: true, dropping: false,
+      weaponId: 'grape_popper', inventory: ['grape_popper'], ammo: 28,
+      fireCd: 0, recoil: 0, bobPhase: 0, hitFlash: 0, hitMarkerTimer: 0, shake: 0,
+      elims: 0, cratesOpened: 0, combo: 0, maxCombo: 0, comboTimer: 0, touchCrateTimer: 0,
+      bannerText: '', bannerTimer: 0, carLatch: false
+    };
+    this.fighters.push(rf);
+    this.remotes.push(rf);
+    return rf;
   }
 
   createPaneHUD(fighter, rect) {
@@ -693,7 +821,14 @@ class FruitRoyaleGame {
           '<div class="w-ammo">28 / 28 · Elims: 0</div>' +
         '</div>' +
       '</div>' +
-      '<div class="pane-ko" hidden>JUICED! Watching Island…</div>';
+      '<div class="pane-ko" hidden>JUICED! Watching Island…</div>' +
+      '<div class="pane-zoom-tag" hidden>🔍 ZOOM</div>' +
+      '<div class="pane-wanted"></div>' +
+      '<div class="pane-mission" hidden></div>' +
+      '<div class="pane-touch">' +
+        '<button type="button" class="pt-btn pt-zoom">🔍 ZOOM</button>' +
+        '<button type="button" class="pt-btn pt-car">🚗 CAR</button>' +
+      '</div>';
 
     this.hudLayer.appendChild(pane);
     const refs = {
@@ -712,8 +847,22 @@ class FruitRoyaleGame {
       hpText: pane.querySelector('.bar.hp span'),
       wName: pane.querySelector('.w-name'),
       wAmmo: pane.querySelector('.w-ammo'),
-      ko: pane.querySelector('.pane-ko')
+      ko: pane.querySelector('.pane-ko'),
+      zoomTag: pane.querySelector('.pane-zoom-tag'),
+      wanted: pane.querySelector('.pane-wanted'),
+      mission: pane.querySelector('.pane-mission'),
+      zoomBtn: pane.querySelector('.pt-zoom'),
+      carBtn: pane.querySelector('.pt-car')
     };
+    const slot = fighter.slot;
+    const zb = refs.zoomBtn;
+    zb.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.touchZoom.add(slot); zb.classList.add('on'); });
+    const zup = () => { this.touchZoom.delete(slot); zb.classList.remove('on'); };
+    zb.addEventListener('pointerup', zup); zb.addEventListener('pointercancel', zup); zb.addEventListener('pointerleave', zup);
+    refs.carBtn.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      if (this.state === 'playing' && fighter.alive) toggleCar(this, fighter);
+    });
     fighter.hud = refs;
     this.paneEls.push(refs);
   }
@@ -815,7 +964,32 @@ class FruitRoyaleGame {
       if (ph.use) interact = true;
     }
 
-    return { moveX, moveZ, lookX, lookY, jump, shoot, interact };
+    let zoom = false, carBtn = false;
+    if (i === 0) {
+      if (this.keys.has('KeyC') || this.keys.has('ShiftLeft') || this.rightMouseDown) zoom = true;
+    }
+    if (i === 1) {
+      if (this.keys.has('KeyK') || this.keys.has('ControlRight')) zoom = true;
+    }
+    if (this.touchZoom.has(i)) zoom = true;
+    if (gp) {
+      if (gp.buttons[6]?.pressed || (gp.buttons[6]?.value || 0) > 0.3) zoom = true;
+      if (gp.buttons[4]?.pressed) zoom = true;
+      if (gp.buttons[3]?.pressed) carBtn = true;
+    }
+    if (ph && ph.connected) {
+      if (ph.zoom) zoom = true;
+      if (ph.car) carBtn = true;
+    }
+    if (fighter.isRemote && fighter.remoteInput) {
+      const ri = fighter.remoteInput;
+      moveX = ri.moveX || 0; moveZ = ri.moveZ || 0; lookX = ri.lookX || 0; lookY = ri.lookY || 0;
+      jump = !!ri.jump; shoot = !!ri.shoot; interact = !!ri.interact; zoom = !!ri.zoom; carBtn = !!ri.car;
+    }
+    if (carBtn && !fighter.carLatch && this.state === 'playing' && !fighter.dropping) toggleCar(this, fighter);
+    fighter.carLatch = carBtn;
+
+    return { moveX, moveZ, lookX, lookY, jump, shoot, interact, zoom };
   }
 
   tryOpenNearbyCrate(fighter, maxDist = 4.0) {
@@ -940,6 +1114,7 @@ class FruitRoyaleGame {
     target.hitFlash = 0.28;
     target.rig.squash = 0.72; // Squash on hit!
 
+    if (this.mode === 'roam' && attacker && attacker.isHuman && attacker !== target) addHeat(attacker, target.isHuman ? 0.6 : 0.34);
     if (attacker && attacker.isHuman) {
       attacker.hitMarkerTimer = 0.22;
       attacker.hitMarkerCrit = isCrit;
@@ -948,6 +1123,11 @@ class FruitRoyaleGame {
 
     this.spawnBurst(target.x, target.y + 1.3, target.z, target.roster.bodyColor, 6);
 
+    if (target.hp <= 0 && this.mode === 'roam' && target.isHuman) {
+      this.pushFeed(target.name + ' got juiced and respawned in Gummy Plaza!');
+      this.respawnRoamer(target);
+      return;
+    }
     if (target.hp <= 0) {
       target.alive = false;
       target.rig.root.visible = false;
@@ -976,8 +1156,304 @@ class FruitRoyaleGame {
     }
   }
 
+  updateWantedPatrol(dt) {
+    const wantedPlayers = [...this.humans, ...this.remotes].filter(h => h.alive && (h.wanted || 0) > 0);
+    for (const bot of this.fighters) {
+      if (bot.isHuman || !bot.alive || bot.dropping) continue;
+      let best = null, bd = 60;
+      for (const h of wantedPlayers) {
+        const d = Math.hypot(h.x - bot.x, h.z - bot.z);
+        if (d < bd) { bd = d; best = h; }
+      }
+      bot.patrolTarget = best;
+      if (best && bd > 3) {
+        bot.aiDirX = (best.x - bot.x) / bd;
+        bot.aiDirZ = (best.z - bot.z) / bd;
+        bot.aiTimer = 0.5;
+      }
+    }
+  }
+
+  respawnRoamer(f) {
+    if (f.car) { f.car.driver = null; f.car = null; }
+    const safe = this.world.findSafeSpawn(0, 18, 1.2);
+    f.x = safe.x; f.z = safe.z; f.y = getTerrainHeight(safe.x, safe.z); f.vy = 0;
+    f.hp = f.maxHp; f.shield = 50; f.alive = true; f.dropping = false;
+    f.rig.root.visible = true;
+    f.heat = 0; f.wanted = 0;
+    if (f.hud) f.hud.ko.hidden = true;
+    this.showBanner(f, '🍬 Back in Gummy Plaza! Wanted stars cleared.', 2.2);
+  }
+
+
+  // ---------------- online group play + trash talk ----------------
+  initOnlineAndSocial() {
+    const code = onlineParam();
+    this.onlineCode = code || makeRoomCode();
+    const shareUrl = PUBLIC_GAME_URL + '?online=' + this.onlineCode;
+    this.shareUrl = shareUrl;
+
+    const lobbyCard = document.querySelector('.lobby-card');
+    const bar = document.createElement('div');
+    bar.id = 'social-bar';
+    bar.innerHTML =
+      '<div class="mode-row"><b>Mode:</b> ' +
+        '<button type="button" class="pill-btn mode-btn active" data-mode="royale">🏝 Battle Royale</button>' +
+        '<button type="button" class="pill-btn mode-btn" data-mode="roam">🚗 Free Roam · Missions · Wanted</button>' +
+      '</div>' +
+      '<div class="share-row">' +
+        '<button type="button" id="btn-share-link" class="pill-btn accent">💬 Text Game Link (Online Group Play)</button>' +
+        '<span id="online-status" class="online-status">Online room <b>' + this.onlineCode + '</b></span>' +
+        '<button type="button" id="btn-trash-toggle" class="pill-btn">🗣 Trash Talk: On</button>' +
+      '</div>' +
+      '<div class="share-link" id="share-link-text">' + shareUrl + '</div>';
+    const grid = lobbyCard?.querySelector('.lobby-grid'); if (grid) lobbyCard.insertBefore(bar, grid); else lobbyCard?.appendChild(bar);
+
+    bar.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
+      this.mode = b.dataset.mode;
+      bar.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x === b));
+    }));
+
+    document.getElementById('btn-share-link').addEventListener('click', async () => {
+      this.sound.unlock();
+      if (!this.online) this.hostOnline();
+      const text = 'Join my Fruit Royale online match! Room ' + this.onlineCode + ' — ' + this.shareUrl;
+      const status = document.getElementById('online-status');
+      if (navigator.share) {
+        try { await navigator.share({ title: 'Fruit Royale', text, url: this.shareUrl }); status.textContent = 'Share sheet opened · Room ' + this.onlineCode; return; } catch {}
+      }
+      try { await navigator.clipboard?.writeText(this.shareUrl); } catch {}
+      status.innerHTML = 'Link copied · opening Messages… <a href="sms:?&body=' + encodeURIComponent(text) + '">Text it</a>';
+      // sms: link lets the player send the text themselves; nothing is sent automatically
+      window.__FRUIT_ROYALE_LAST_SMS__ = 'sms:?&body=' + encodeURIComponent(text);
+    });
+
+    const talk = document.createElement('div');
+    talk.id = 'trash-talk';
+    talk.innerHTML =
+      '<div id="talk-feed"></div>' +
+      '<div class="talk-controls">' +
+        '<button type="button" id="btn-talk-mic" class="pill-btn">🎙 Talk</button>' +
+        '<input id="talk-input" maxlength="120" placeholder="Type trash talk (family friendly)" />' +
+        '<button type="button" id="btn-talk-send" class="pill-btn">Send</button>' +
+      '</div>';
+    document.body.appendChild(talk);
+    const input = document.getElementById('talk-input');
+    const sendTyped = () => { if (input.value.trim()) { this.sendTalk(input.value, 'P1'); input.value = ''; } };
+    document.getElementById('btn-talk-send').addEventListener('click', sendTyped);
+    input.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') sendTyped(); });
+    input.addEventListener('keyup', e => e.stopPropagation());
+    const micStatus = t => { if (t !== 'idle') document.getElementById('btn-talk-mic').title = t; };
+    this.recognizer = createRecognizer(t => this.sendTalk(t, 'P1'), micStatus);
+    document.getElementById('btn-talk-mic').addEventListener('click', () => {
+      if (!this.recognizer) { input.placeholder = 'Speech recognition not available here — type instead'; input.focus(); return; }
+      try { this.recognizer.start(); } catch {}
+    });
+    document.getElementById('btn-trash-toggle').addEventListener('click', e => {
+      this.trashTalkOn = !this.trashTalkOn;
+      e.target.textContent = this.trashTalkOn ? '🗣 Trash Talk: On' : '🤫 Trash Talk: Off';
+      talk.classList.toggle('off', !this.trashTalkOn);
+      if (!this.trashTalkOn) { try { window.speechSynthesis?.cancel(); } catch {} }
+    });
+
+    if (code) this.joinOnline(code);
+    const fromSplash = [location.search, location.hash.slice(1)].some(src => (new URLSearchParams(src).get('from') || '').toLowerCase() === 'splash');
+    if (fromSplash) {
+      this.fromSplash = true;
+      this.mode = 'royale';
+      this.setPlayerCount(1);
+      const note = document.createElement('div');
+      note.id = 'splash-next-level';
+      note.textContent = 'Next level after Splash Blasters: Fruit Royale first-person shooter!';
+      const grid2 = document.querySelector('.lobby-grid');
+      grid2?.parentNode.insertBefore(note, grid2);
+      this.startMatch();
+      const h = this.humans[0];
+      if (h) { h.bannerText = 'NEXT LEVEL after Splash Blasters - Fruit Royale FPS!'; h.bannerTimer = 6; }
+    }
+  }
+
+  hostOnline() {
+    if (this.online) return;
+    this.onlineRole = 'host';
+    this.online = new OnlineRoom(this.onlineCode, 'host', { onMessage: (m) => this.onOnlineMessage(m) });
+    const st = document.getElementById('online-status');
+    if (st) st.innerHTML = 'Hosting online room <b>' + this.onlineCode + '</b> · guests: 0';
+  }
+
+  joinOnline(code) {
+    this.onlineRole = 'guest';
+    this.onlineCode = code;
+    this.online = new OnlineRoom(code, 'guest', { onMessage: (m) => this.onOnlineMessage(m) });
+    const hello = () => { if (this.onlineRole === 'guest' && !this.guestWelcomed) this.online.send({ type: 'join', to: 'host', name: 'Online Friend' }); };
+    hello();
+    this.guestHelloTimer = setInterval(hello, 1000);
+    const st = document.getElementById('online-status');
+    if (st) st.innerHTML = 'Joining online room <b>' + code + '</b>…';
+    this.setPlayerCount(1);
+  }
+
+  onOnlineMessage(m) {
+    const st = document.getElementById('online-status');
+    if (m.type === 'talk') { this.showTalk(m.name, m.text, false); return; }
+    if (this.onlineRole === 'host') {
+      if (m.type === 'join') {
+        if (!this.onlineGuests.has(m.from) && this.onlineGuests.size < 5) this.onlineGuests.set(m.from, { name: m.name || 'Online Friend', fighterId: null, last: Date.now() });
+        const g = this.onlineGuests.get(m.from);
+        if (g) g.last = Date.now();
+        let fid = g?.fighterId || null;
+        if (g && this.state === 'playing' && !fid) {
+          const rf = this.createRemoteFighter(m.from, g.name, this.remotes.length);
+          g.fighterId = rf.id; fid = rf.id;
+        }
+        this.online.send({ type: 'welcome', to: m.from, fid, state: this.state, mode: this.mode });
+        if (st) st.innerHTML = 'Hosting online room <b>' + this.onlineCode + '</b> · guests: ' + this.onlineGuests.size;
+      } else if (m.type === 'ginput') {
+        const g = this.onlineGuests.get(m.from);
+        if (!g) return;
+        g.last = Date.now();
+        const rf = this.remotes.find(r => r.id === g.fighterId);
+        if (rf) rf.remoteInput = m.input;
+      } else if (m.type === 'bye') {
+        this.onlineGuests.delete(m.from);
+      }
+      return;
+    }
+    // guest
+    if (m.type === 'welcome' && m.to === this.online.id) {
+      this.guestWelcomed = true;
+      clearInterval(this.guestHelloTimer);
+      if (st) st.innerHTML = 'Joined online room <b>' + this.onlineCode + '</b> · waiting for host to start';
+      if (m.fid) this.guestFighterId = m.fid;
+    } else if (m.type === 'start') {
+      const mine = (m.ids || []).find(x => x.gid === this.online.id);
+      if (mine) this.guestFighterId = mine.fid;
+      this.mode = m.mode === 'roam' ? 'roam' : 'royale';
+      this.guestNeedsStart = true;
+    } else if (m.type === 'snap') {
+      this.applySnapshot(m);
+    }
+  }
+
+  guestSendInput() {
+    if (!this.online) return;
+    const f = { slot: 0 };
+    const inp = this.readHumanInput(f);
+    this.guestInputAcc = (this.guestInputAcc || 0) + 1;
+    this.online.send({ type: 'ginput', to: 'host', input: { moveX: inp.moveX, moveZ: inp.moveZ, lookX: inp.lookX, lookY: inp.lookY, jump: inp.jump, shoot: inp.shoot, interact: inp.interact, zoom: inp.zoom, car: false } });
+  }
+
+  applySnapshot(snap) {
+    if (this.guestNeedsStart || this.state !== 'playing') {
+      this.guestNeedsStart = false;
+      this.setPlayerCount(Math.max(1, snap.humans.length));
+      this.startMatch();
+      this.lobbyEl.hidden = true;
+    }
+    this.matchTime = snap.matchTime;
+    this.stormRadius = snap.stormRadius;
+    // sync fighters by id
+    for (const sf of snap.fighters) {
+      let f = this.fighters.find(x => x.id === sf.id);
+      if (!f) {
+        if (sf.id.startsWith('R')) {
+          f = this.createRemoteFighter(sf.id.slice(1), sf.name, this.remotes.length);
+          f.id = sf.id;
+        } else continue;
+      }
+      Object.assign(f, { x: sf.x, y: sf.y, z: sf.z, yaw: sf.yaw, pitch: sf.pitch, hp: sf.hp, shield: sf.shield, alive: sf.alive, dropping: sf.dropping });
+      f.rig.root.position.set(f.x, f.y, f.z);
+      f.rig.root.rotation.y = f.yaw;
+      f.rig.root.visible = f.alive;
+      if (f.camera) {
+        f.camera.position.set(f.x, f.y + PLAYER_EYE_HEIGHT, f.z);
+        f.camera.rotation.y = f.yaw;
+        f.camera.rotation.x = f.pitch;
+        if (sf.fov && Math.abs(f.camera.fov - sf.fov) > 0.05) { f.camera.fov = sf.fov; f.camera.updateProjectionMatrix(); }
+      }
+    }
+    snap.cars.forEach((sc, i) => {
+      const c = this.cars[i];
+      if (!c) return;
+      c.x = sc.x; c.z = sc.z; c.yaw = sc.yaw; c.speed = sc.speed;
+      c.y = getTerrainHeight(c.x, c.z);
+      c.mesh.position.set(c.x, c.y, c.z);
+      c.mesh.rotation.y = c.yaw;
+    });
+    snap.monsters.forEach((sm, i) => {
+      const m = this.monsters[i];
+      if (!m) return;
+      m.x = sm.x; m.z = sm.z; m.alive = sm.alive; m.vomiting = sm.vomiting ? 0.5 : 0;
+      m.y = getTerrainHeight(m.x, m.z);
+      m.mesh.visible = m.alive;
+      m.mesh.position.set(m.x, m.y, m.z);
+      m.mesh.rotation.y = sm.yaw;
+    });
+    // sugar globs visual sync
+    while (this.sugarGlobs.length > snap.globs.length) { const g = this.sugarGlobs.pop(); this.scene.remove(g.mesh); }
+    snap.globs.forEach((sg, i) => {
+      let g = this.sugarGlobs[i];
+      if (!g) {
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), new THREE.MeshToonMaterial({ color: 0xf9a8d4 }));
+        this.scene.add(mesh);
+        g = { mesh };
+        this.sugarGlobs.push(g);
+      }
+      g.mesh.position.set(sg[0], sg[1], sg[2]);
+    });
+    if (snap.state === 'summary' && this.state === 'playing') { this.state = 'summary'; }
+    const me = this.humans[0];
+    if (me) this.updatePaneHUD(me, 0.016);
+  }
+
+  hostBroadcast(dt) {
+    this.snapAcc = (this.snapAcc || 0) + dt;
+    if (this.snapAcc < 0.066) return;
+    this.snapAcc = 0;
+    const r2 = v => +v.toFixed(2);
+    this.online.send({
+      type: 'snap', to: 'all', state: this.state, mode: this.mode,
+      matchTime: r2(this.matchTime), stormRadius: r2(this.stormRadius),
+      humans: this.humans.map(h => h.id),
+      fighters: this.fighters.map(f => ({ id: f.id, name: f.name, x: r2(f.x), y: r2(f.y), z: r2(f.z), yaw: r2(f.yaw), pitch: r2(f.pitch || 0), hp: Math.round(f.hp), shield: Math.round(f.shield), alive: f.alive, dropping: !!f.dropping, fov: f.camera ? r2(f.camera.fov) : 74 })),
+      cars: this.cars.map(c => ({ x: r2(c.x), z: r2(c.z), yaw: r2(c.yaw), speed: r2(c.speed) })),
+      monsters: this.monsters.map(m => ({ x: r2(m.x), z: r2(m.z), yaw: r2(m.yaw), alive: m.alive, vomiting: m.vomiting > 0 })),
+      globs: this.sugarGlobs.map(g => [r2(g.x), r2(g.y), r2(g.z)])
+    });
+  }
+
+  sendTalk(raw, who) {
+    if (!this.trashTalkOn) return;
+    const text = cleanTrashTalk(raw);
+    if (!text) return;
+    this.showTalk(who, text, true);
+    if (this.online) this.online.send({ type: 'talk', to: this.onlineRole === 'host' ? 'all' : 'host', name: who, text });
+  }
+
+  showTalk(name, text, local) {
+    if (!this.trashTalkOn) return;
+    const clean = cleanTrashTalk(text);
+    const key = name + '|' + clean;
+    if (this.lastTalkKey === key && performance.now() - (this.lastTalkAt || 0) < 1500) return;
+    this.lastTalkKey = key; this.lastTalkAt = performance.now();
+    this.talkLog.push({ name, text: clean });
+    const feed = document.getElementById('talk-feed');
+    if (feed) {
+      const el = document.createElement('div');
+      el.className = 'talk-line';
+      el.textContent = '🗣 ' + name + ': ' + clean;
+      feed.appendChild(el);
+      while (feed.children.length > 4) feed.removeChild(feed.firstChild);
+      setTimeout(() => el.remove(), 8000);
+    }
+    speak(name + ' says: ' + clean);
+    // host relays guest talk to the rest of the group
+    if (!local && this.onlineRole === 'host') this.online.send({ type: 'talk', to: 'all', name, text: clean });
+  }
+
   checkMatchEnd() {
     if (this.state !== 'playing') return;
+    if (this.mode === 'roam') return;
     const alive = this.fighters.filter(f => f.alive);
     const aliveHumans = this.humans.filter(h => h.alive);
     if (alive.length <= 1 || aliveHumans.length === 0) {
@@ -1125,9 +1601,14 @@ class FruitRoyaleGame {
       }
       h.fpGlider.visible = true;
       h.vmRoot.visible = false;
+    } else if (h.car) {
+      if (h.fpGlider) h.fpGlider.visible = false;
+      if (h.vmRoot) h.vmRoot.visible = false;
+      if (h.hud) h.hud.cratePrompt.hidden = true;
+      driveCar(this, h, inp, dt);
     } else {
-      h.fpGlider.visible = false;
-      h.vmRoot.visible = true;
+      if (h.fpGlider) h.fpGlider.visible = false;
+      if (h.vmRoot) h.vmRoot.visible = true;
 
       // Ground & air movement with zero-stick sliding collision
       const moveRes = this.world.moveWithSlidingCollision(h, mx * PLAYER_SPEED * dt, mz * PLAYER_SPEED * dt, 0.85);
@@ -1166,7 +1647,13 @@ class FruitRoyaleGame {
         }
       }
       if (h.hud) h.hud.cratePrompt.hidden = !nearCrate;
+      const nearCar = nearestCar(this, h, 5.0);
+      if (nearCar && !nearCar.driver && h.hud) {
+        h.hud.cratePrompt.hidden = false;
+        h.hud.cratePrompt.textContent = '🚗 ' + nearCar.name + ' — press CAR / G to drive';
+      }
       if (nearCrate) {
+        if (h.hud) h.hud.cratePrompt.textContent = 'Press R / OPEN — Loot Crate!';
         if (inp.interact) {
           this.tryOpenNearbyCrate(h, 4.2);
         } else if (Math.hypot(h.x - nearCrate.x, h.z - nearCrate.z) < 2.2) {
@@ -1196,6 +1683,26 @@ class FruitRoyaleGame {
     h.camera.position.set(h.x + shakeX, h.y + PLAYER_EYE_HEIGHT + Math.sin(h.bobPhase) * 0.04 + shakeY, h.z);
     h.camera.rotation.y = h.yaw;
     h.camera.rotation.x = h.pitch + h.recoil * 0.06;
+
+    const wantZoom = inp.zoom && !h.dropping ? 1 : 0;
+    h.zoomT = (h.zoomT || 0) + (wantZoom - (h.zoomT || 0)) * Math.min(1, dt * 16);
+    const fov = BASE_FOV + (ZOOM_FOV - BASE_FOV) * h.zoomT;
+    if (Math.abs(h.camera.fov - fov) > 0.01) {
+      h.camera.fov = fov;
+      h.camera.updateProjectionMatrix();
+    }
+    if (h.wheelRig) {
+      h.wheelRig.visible = !!h.car && h.alive;
+      if (h.car) h.wheelRig.rotation.z = THREE.MathUtils.clamp((h.yaw - h.car.yaw) * 0.5, -0.6, 0.6) + (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 0.4 : 0) - (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 0.4 : 0);
+    }
+    if (h.car) {
+      // Driver's-seat view: sit toward the back of the cabin, above the hood, looking forward
+      h.camera.position.set(
+        h.x + Math.sin(h.car.yaw) * 0.7,
+        h.y + 2.45,
+        h.z + Math.cos(h.car.yaw) * 0.7
+      );
+    }
 
     // Animate 3D first-person weapon viewmodel
     if (h.vmRoot) {
@@ -1257,6 +1764,30 @@ class FruitRoyaleGame {
     hud.hpText.textContent = '❤ ' + Math.ceil(h.hp);
 
     const w = WEAPON_MAP[h.weaponId] || WEAPONS[0];
+    if (hud.zoomTag) hud.zoomTag.hidden = !((h.zoomT || 0) > 0.5);
+    if (hud.carBtn) hud.carBtn.textContent = h.car ? '🚪 EXIT' : '🚗 CAR';
+    if (hud.wanted) {
+      const stars = this.mode === 'roam' ? (h.wanted || 0) : 0;
+      hud.wanted.textContent = stars > 0 ? '★'.repeat(stars) + '☆'.repeat(5 - stars) : '';
+    }
+    if (hud.mission) {
+      if (this.mode === 'roam') {
+        const m = MISSIONS[(h.mission || 0) % MISSIONS.length];
+        let extra = '';
+        if (m.need) extra = ' (' + Math.min(m.need, h.missionProgress || 0) + '/' + m.need + ')';
+        if (m.kind === 'tour') extra = ' (' + (h.missionProgress || 0) + '/5)';
+        if (m.kind === 'drive' && h.missionTarget) extra = ' · ' + Math.round(Math.hypot(h.x - h.missionTarget.x, h.z - h.missionTarget.z)) + 'm';
+        hud.mission.textContent = '📋 ' + m.title + ': ' + m.text + extra;
+        hud.mission.hidden = false;
+      } else {
+        hud.mission.hidden = true;
+      }
+    }
+    if (h.car) {
+      hud.wName.textContent = '🚗 ' + h.car.name;
+      hud.wAmmo.textContent = Math.round(Math.abs(h.car.speed) * 3.6) + ' km/h · Elims: ' + h.elims;
+      return;
+    }
     hud.wName.textContent = w.icon + ' ' + w.name;
     hud.wAmmo.textContent = h.ammo + ' / ' + w.maxAmmo + ' · Elims: ' + h.elims;
 
@@ -1292,6 +1823,18 @@ class FruitRoyaleGame {
       ctx.beginPath();
       ctx.arc(cx + f.x * scale, cy + f.z * scale, 2.3, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    ctx.fillStyle = '#22d3ee';
+    for (const c of this.cars) ctx.fillRect(cx + c.x * scale - 2.5, cy + c.z * scale - 2.5, 5, 5);
+    ctx.fillStyle = '#a21caf';
+    for (const m of this.monsters) {
+      if (!m.alive) continue;
+      ctx.beginPath(); ctx.arc(cx + m.x * scale, cy + m.z * scale, 2.6, 0, Math.PI * 2); ctx.fill();
+    }
+    if (this.mode === 'roam' && h.missionTarget && MISSIONS[(h.mission || 0) % MISSIONS.length].kind === 'drive') {
+      ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx + h.missionTarget.x * scale, cy + h.missionTarget.z * scale, 4.5, 0, Math.PI * 2); ctx.stroke();
     }
 
     // Self arrow (white)
@@ -1346,6 +1889,8 @@ class FruitRoyaleGame {
           break;
         }
       }
+
+      if (!explode && projectileHitsMonster(this, p)) explode = true;
 
       // World / ground hit check
       if (!explode && this.world.hitsObstacle(p.x, p.y, p.z, p.weapon.projRadius)) {
@@ -1402,6 +1947,22 @@ class FruitRoyaleGame {
   renderSplitScreen() {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
+    if (this.onlineRole === 'guest') {
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, w, h);
+      const me = this.fighters.find(f => f.id === this.guestFighterId);
+      for (const o of this.humans) {
+        o.rig.root.visible = o.alive;
+        if (o.vmRoot) o.vmRoot.visible = false;
+        if (o.fpGlider) o.fpGlider.visible = false;
+      }
+      for (const r of this.remotes) r.rig.root.visible = r.alive && r !== me;
+      const cam = me ? me.camera : (this.humans[0] ? this.humans[0].camera : this.lobbyCamera);
+      cam.aspect = w / Math.max(1, h);
+      cam.updateProjectionMatrix();
+      this.renderer.render(this.scene, cam);
+      return;
+    }
     const layout = getPaneLayout(this.humans.length);
 
     this.renderer.setScissorTest(true);
@@ -1424,7 +1985,7 @@ class FruitRoyaleGame {
       // Hide own 3rd-person body & other players' FP viewmodels for THIS camera!
       for (const other of this.humans) {
         other.rig.root.visible = other.alive && other !== player;
-        if (other.vmRoot) other.vmRoot.visible = !other.dropping && other === player && other.alive;
+        if (other.vmRoot) other.vmRoot.visible = !other.dropping && other === player && other.alive && !other.car;
         if (other.fpGlider) other.fpGlider.visible = other.dropping && other === player && other.alive;
       }
 
@@ -1455,7 +2016,7 @@ class FruitRoyaleGame {
       this.matchTime += dt;
 
       // Shrink Sour Cloud smoothly
-      const progress = Math.min(1, this.matchTime / this.stormDuration);
+      const progress = this.mode === 'roam' ? 0 : Math.min(1, this.matchTime / this.stormDuration);
       this.stormRadius = (PLAYABLE_RADIUS + 8) * (1 - progress) + this.stormTargetRadius * progress;
       this.stormMesh.scale.set(this.stormRadius, 1, this.stormRadius);
 
@@ -1472,9 +2033,22 @@ class FruitRoyaleGame {
         }
       }
 
-      for (const h of this.humans) this.updateHuman(h, dt);
-      for (const f of this.fighters) {
-        if (!f.isHuman) this.updateBot(f, dt);
+      if (this.onlineRole === 'guest') {
+        this.guestSendInput();
+      } else {
+        for (const h of this.humans) this.updateHuman(h, dt);
+        for (const r of this.remotes) this.updateHuman(r, dt);
+        for (const f of this.fighters) {
+          if (!f.isHuman) this.updateBot(f, dt);
+        }
+        updateIdleCars(this);
+        updateMonsters(this, dt);
+        if (this.mode === 'roam') {
+          this.stormRadius = PLAYABLE_RADIUS + 8;
+          updateRoam(this, dt, getBiomeName);
+          this.updateWantedPatrol(dt);
+        }
+        if (this.onlineRole === 'host') this.hostBroadcast(dt);
       }
 
       this.updateProjectiles(dt);

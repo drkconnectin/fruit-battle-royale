@@ -1,5 +1,5 @@
 // Gamification & progression engine for Fruit Royale
-// Owner: Dr. Michael Kanevsky — Sandbox cosmetics only (no real charges, no paid loot boxes)
+// Owner: docbeatz — Sandbox cosmetics only (no real charges, no paid loot boxes)
 
 const STORAGE_KEY = 'fruit_royale_fps_save_v1';
 

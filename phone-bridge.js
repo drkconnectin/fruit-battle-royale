@@ -240,7 +240,7 @@
         const p = host.players.find(p => p.slot === slot);
         if (!p) return null;
         const {steer, throttle, boost, shoot, connected} = p;
-        return {steer, throttle, boost, shoot, connected, mx:p.mx||0, my:p.my||0, ax:p.ax||0, ay:p.ay||0, power:!!p.power, start:!!p.start, jump:!!p.jump, use:!!p.use};
+        return {steer, throttle, boost, shoot, connected, mx:p.mx||0, my:p.my||0, ax:p.ax||0, ay:p.ay||0, power:!!p.power, start:!!p.start, jump:!!p.jump, use:!!p.use, zoom:!!p.zoom, car:!!p.car};
       },
       sendHud(slot, hud) {
         const p = host.players.find(p => p.slot === slot);
@@ -327,7 +327,7 @@
       const p = link.player;
       Object.assign(p, {steer:clamp(msg.steer), throttle:clamp(msg.throttle,0),
         boost:!!msg.boost, shoot:!!msg.shoot, tiltActive:!!msg.tiltActive,
-        mx:clamp(msg.mx), my:clamp(msg.my), ax:clamp(msg.ax), ay:clamp(msg.ay), power:!!msg.power, start:!!msg.start, jump:!!msg.jump, use:!!msg.use});
+        mx:clamp(msg.mx), my:clamp(msg.my), ax:clamp(msg.ax), ay:clamp(msg.ay), power:!!msg.power, start:!!msg.start, jump:!!msg.jump, use:!!msg.use, zoom:!!msg.zoom, car:!!msg.car});
       onInput?.(p.slot, host.getInput(p.slot));
     }
     if (local) local.onmessage = ({data}) => {
@@ -506,7 +506,7 @@
     '<div class="fc-stick" data-stick="move"><i></i><span>MOVE</span></div>',
     '<div class="fc-stick" data-stick="aim"><i></i><span>LOOK</span></div>',
     '</div>',
-    '<div class="fc-buttons"><button type="button" data-btn="jump" class="fc-jump">JUMP</button><button type="button" data-btn="use" class="fc-use">OPEN</button><button type="button" data-btn="shoot" class="fc-shoot">SHOOT</button></div>',
+    '<div class="fc-buttons"><button type="button" data-btn="jump" class="fc-jump">JUMP</button><button type="button" data-btn="use" class="fc-use">OPEN</button><button type="button" data-btn="shoot" class="fc-shoot">SHOOT</button><button type="button" data-btn="zoom" class="fc-zoom">ZOOM</button><button type="button" data-btn="car" class="fc-car">CAR</button></div>',
     '</div>'].join('');
   let unmount;
   function mountController(root, initialRoomCode = '') {
@@ -520,7 +520,7 @@
     const form = find('form'), pad = find('.fc-pad'), input = find('form input'), nameIn = find('.fc-name');
     const status = find('[role=status]');
     let link, retry, online = false;
-    const st = {mx:0,my:0,ax:0,ay:0,shoot:false,power:false,start:false,jump:false,use:false};
+    const st = {mx:0,my:0,ax:0,ay:0,shoot:false,power:false,start:false,jump:false,use:false,zoom:false,car:false};
     const profile = {name:''};
     function transmit() { if (online && link) link.send({type:'input', ...st, steer:st.mx, throttle:0}); }
     const ticker = setInterval(transmit, 1000/30);

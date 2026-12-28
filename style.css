@@ -257,3 +257,25 @@ body.controller-only #game-canvas, body.controller-only #lobby-screen, body.cont
 .fc-use { background: #eab308; color: #0f172a !important; }
 .fc-shoot { background: #ef4444; }
 .fc-buttons button.on { transform: scale(0.94); filter: brightness(1.2); }
+
+/* New feature HUD */
+.pane-touch { position:absolute; right:10px; top:46%; display:flex; flex-direction:column; gap:8px; pointer-events:auto; z-index:5; }
+.pt-btn { pointer-events:auto; touch-action:none; border:2px solid #fff; border-radius:14px; padding:8px 10px; font-weight:900; font-size:13px; color:#fff; background:rgba(15,23,42,.62); cursor:pointer; }
+.pt-btn.on, .pt-btn:active { background:#f59e0b; }
+.pane-zoom-tag { position:absolute; left:50%; top:58%; transform:translateX(-50%); color:#fde047; font-weight:900; text-shadow:0 2px 4px #000; }
+.pane-wanted { position:absolute; right:12px; top:44px; color:#facc15; font-size:22px; letter-spacing:2px; text-shadow:0 0 4px #000, 0 2px 3px #000; }
+.pane-mission { position:absolute; left:10px; top:44px; max-width:60%; background:rgba(15,23,42,.62); color:#fff; border-radius:10px; padding:4px 9px; font-size:12px; font-weight:700; }
+#social-bar { margin-top:12px; display:flex; flex-direction:column; gap:8px; }
+.mode-row, .share-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.mode-btn.active { outline:3px solid #f59e0b; }
+.online-status { font-weight:700; }
+.share-link { font-size:12px; opacity:.8; word-break:break-all; }
+#trash-talk { position:fixed; left:50%; bottom:8px; transform:translateX(-50%); z-index:40; display:flex; flex-direction:column; align-items:center; gap:4px; pointer-events:none; }
+#trash-talk .talk-controls { display:flex; gap:6px; pointer-events:auto; }
+#trash-talk.off .talk-controls, #trash-talk.off #talk-feed { display:none; }
+#talk-input { width:240px; border-radius:10px; border:2px solid #fff; padding:6px 8px; font-weight:700; }
+#talk-feed { display:flex; flex-direction:column; gap:3px; align-items:center; }
+.talk-line { background:rgba(15,23,42,.75); color:#fef08a; padding:3px 10px; border-radius:10px; font-weight:800; }
+#lobby-screen #trash-talk { display:none; }
+
+#splash-next-level { margin: 8px 0 12px; padding: 10px 14px; border-radius: 14px; background: #0ea5e9; color: #fff; font-weight: 900; text-align: center; border: 3px solid #0f172a; }
